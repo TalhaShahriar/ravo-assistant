@@ -1,4 +1,4 @@
-# Project JARVIS — Development Context
+# Ravo — Development Context
 
 > Living source of truth for AI-assisted development. Read before changing code. Update after every phase with actual evidence. This document describes a proposed project, not an implemented or tested application.
 
@@ -79,7 +79,7 @@ Verify actual package APIs, Windows compatibility, model assets and licenses bef
 
 ```yaml
 assistant:
-  name: Jarvis
+  name: Ravo
   language: en
   response_style: concise
   timezone: Asia/Dhaka
@@ -108,7 +108,7 @@ tts:
   fallback: sapi
 wake:
   enabled: false
-  phrase: Hey Jarvis
+  phrase: Hey Ravo
   threshold: 0.5
   silence_ms: 800
   follow_up_seconds: 8
@@ -130,8 +130,8 @@ These are application-level settings, not a guaranteed direct Ollama API payload
 ## 6. Target repository layout
 
 ```text
-Jarvis/
-  jarvis/
+Ravo/
+  ravo/
     __init__.py
     __main__.py
     core/          # orchestrator, config, router, events, state
@@ -203,7 +203,7 @@ All phases are **NOT STARTED / UNVERIFIED**. Complete one phase at a time; do no
 | 04 | Local TTS | Complete offline voice conversation; stop playback works |
 | 05 | Tool registry and permissions | Typed tools return real results; invalid calls rejected |
 | 06 | Windows control | Allowlisted app launch, volume, window and media commands verified |
-| 07 | Wake word and VAD | Hey Jarvis, silence detection, follow-up and mute; no self-triggering |
+| 07 | Wake word and VAD | Hey Ravo, silence detection, follow-up and mute; no self-triggering |
 | 08 | Persistent memory | Remember/recall/update/forget survives restart |
 | 09 | Web research | Source URLs, bounded retrieval, offline/rate-limit errors handled |
 | 10 | Browser automation | Dedicated profile, verified navigation, sensitive action confirmation |
@@ -252,7 +252,7 @@ Calm, composed, precise, subtly witty. Address the owner as Sir occasionally if 
 
 Use this prompt at the beginning of each development session:
 
-> Act as the senior Python developer for Project JARVIS. Read context.md, AGENTS.md and ROADMAP.md if present, then inspect actual files, dependencies and Git history. Identify the first incomplete approved phase. Plan and implement only that phase, preserving working interfaces. Verify library APIs and CPU-only Windows compatibility. Do not add paid runtime services or arbitrary shell tools. Run relevant tests and lint, distinguish mocked tests from live hardware tests, and provide exact manual verification commands. Update context.md with actual changes, decisions, dependencies, test results, blockers and next steps. Stop at the phase acceptance gate; do not proceed automatically.
+> Act as the senior Python developer for Ravo. Read context.md, AGENTS.md and ROADMAP.md if present, then inspect actual files, dependencies and Git history. Identify the first incomplete approved phase. Plan and implement only that phase, preserving working interfaces. Verify library APIs and CPU-only Windows compatibility. Do not add paid runtime services or arbitrary shell tools. Run relevant tests and lint, distinguish mocked tests from live hardware tests, and provide exact manual verification commands. Update context.md with actual changes, decisions, dependencies, test results, blockers and next steps. Stop at the phase acceptance gate; do not proceed automatically.
 
 ### First implementation prompt
 
@@ -310,13 +310,32 @@ References are starting points, not a verified dependency lockfile.
 
 ## 15. Current progress and handoff
 
-**Last updated:** 2026-12-20 — initial planning baseline.
+**Last updated:** 2026-12-20 — Phase 08 completed and verified.
 
-- Completed: requirements discussion, proposed architecture, hardware-specific starting stack and roadmap.
-- Implementation: no source code inspected or verified; no installation or tests confirmed.
-- Current phase: Phase 00 — environment setup.
-- Next action: verify Python, Git, Ollama and available storage; download and benchmark both text models; initialize repository and run Phase 01 prompt.
-- Known blockers: none observed because implementation has not been tested. Open decisions listed above.
+- Completed:
+  - **Phase 00–07:** Environment, repo skeleton, local Ollama brain, `faster-whisper` STT, `kokoro-onnx` / SAPI TTS, safe tool-calling architecture, Windows desktop control, and `openWakeWord` + Silero VAD half-duplex wake loop.
+  - **Phase 08:** Implemented `MemoryDatabase` (`ravo/memory/database.py`: SQLite WAL + FTS5 virtual table + schema migrations v1 for `conversations`, `messages`, `memories`, `preferences`, `projects`, `tool_history`), `MemoryManager` + `register_memory_tools` (`ravo/memory/retrieval.py`: `remember`, `recall` FTS5/LIKE, `update`, `forget` confirmation-gated, `export_json`), `ConversationStore` + untrusted-memory framing (`ravo/memory/summaries.py`), deterministic `IntentRouter` memory patterns, and `ravo memory list|export` CLI commands.
+- Current phase: Phase 08 — **VERIFIED** (awaiting approval for Phase 09).
+- Next action: Approve and begin Phase 09 (Web research: DDGS + httpx + trafilatura with SSRF/private-IP blocking).
+- Known blockers: None for Phase 03. Note: on Ollama `0.40.24`, `qwen3:1.7b` respects `think=false` cleanly (~1–3s), whereas `qwen3:4b` emits ~300 reasoning tokens before `</think>` (~21–24s); `qwen3:1.7b` is default primary with `qwen3:4b` as fallback.
+
+```text
+Date: 2026-12-20
+Phase / status: Phase 08 / VERIFIED
+Objective: Implement SQLite + FTS5 persistent memory with schema migrations, remember/recall/update/forget, JSON export, untrusted-data framing, and CLI/router integration.
+Files added/changed: ravo/memory/database.py, ravo/memory/retrieval.py, ravo/memory/summaries.py, ravo/core/router.py, ravo/cli.py, tests/test_memory.py, ROADMAP.md, README.md, context.md
+Dependencies and versions: Built-in Python sqlite3 + FTS5 (no new external dependencies added).
+Decisions and rationale: Used SQLite WAL + FTS5 triggers for fast offline full-text recall without heavy embedding dependencies; gated forget_memory with MEDIUM risk confirmation; framed recalled memories explicitly as untrusted reference data.
+Commands actually executed:
+  - .\.venv\Scripts\python.exe -m pytest -v (57 passed, 1 skipped)
+  - .\.venv\Scripts\python.exe -m ruff check . (All checks passed!)
+Automated test results: 57 unit tests passed (including persistence across DB close/reopen, FTS5 recall, update, forget, JSON export, ConversationStore, and PermissionManager gating); 1 live Ollama test skipped.
+Manual test results (or pending): Pending interactive `ravo chat` remember/recall across restarts.
+Performance measurements: SQLite + FTS5 queries execute in <2ms locally.
+Known issues / blockers: None.
+Next approved action: Phase 09 — Web research.
+Git commit / tag: Pending commit of Phase 01-08 files.
+```
 
 ### Progress log template (append after every session)
 

@@ -1,0 +1,71 @@
+assistant:
+  name: Ravo
+  language: en
+  response_style: concise
+  timezone: Asia/Dhaka
+
+llm:
+  provider: ollama
+  base_url: http://127.0.0.1:11434
+  model: qwen3:1.7b
+  fallback_model: qwen3:4b
+  num_ctx: 4096
+  num_predict: 512
+  num_thread: 6
+  temperature: 0.3
+  think: false
+  keep_alive: 5m
+
+stt:
+  model: base
+  device: cpu
+  compute_type: int8
+  cpu_threads: 4
+  num_workers: 1
+  beam_size: 1
+  sample_rate: 16000
+  channels: 1
+  max_recording_seconds: 20
+  language: en
+  device_index: null
+  silence_rms_threshold: 0.003
+
+tts:
+  provider: kokoro_onnx
+  fallback: sapi
+  model_path: models/kokoro/kokoro-v1.0.onnx
+  voices_path: models/kokoro/voices-v1.0.bin
+  voice: bm_george
+  lang: en-gb
+  speed: 1.0
+  volume: 1.0
+  max_queue_size: 8
+
+wake:
+  enabled: false
+  phrase: Hey Ravo
+  model_path: null
+  threshold: 0.5
+  vad_threshold: 0.5
+  silence_ms: 800
+  follow_up_seconds: 8
+  cooldown_seconds: 2
+
+desktop:
+  app_aliases: {}
+  approved_websites:
+    github: https://github.com
+    google: https://www.google.com
+    youtube: https://www.youtube.com
+
+performance:
+  max_concurrent_heavy_inference: 1
+  max_loaded_llm_models: 1
+  low_memory_threshold_mb: 1500
+  vision_on_demand: true
+
+privacy:
+  cloud_fallback: false
+  store_audio: false
+  store_screenshots: false
+  approved_roots: []

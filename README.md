@@ -2,7 +2,7 @@
 
 A free, local-first Windows personal AI assistant: conversational voice, safe desktop control, persistent memory, web research, file intelligence, screen awareness, routines, and a native desktop interface.
 
-> **Status: Phase 00 (Environment Setup).** Python 3.11, Git, Ollama, and local Qwen3 models are being configured. Core assistant modules are planned (see [context.md](context.md)).
+> **Status: Phase 08 (Persistent Memory — `v0.3` complete).** Local SQLite + FTS5 memory (`remember`, `recall`, `update`, `forget`, JSON export, conversation persistence) is implemented. Next: Phase 09 (Web research). See [context.md](context.md) and [ROADMAP.md](ROADMAP.md).
 
 ## How it works
 
@@ -36,7 +36,23 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 python -m pip install --upgrade pip
-pip install ollama pydantic pyyaml psutil rich python-dotenv pytest ruff
+pip install -r requirements.txt
+pip install -e . --no-build-isolation --no-deps
+```
+
+Run the CLI health check, local text chat, push-to-talk STT, and verification suite:
+
+```powershell
+python -m ravo health
+python -m ravo chat
+python -m ravo chat --voice --speak
+python -m ravo speak "Hello, systems are nominal."
+python -m ravo devices
+python -m ravo listen
+python -m ravo mic-check
+python scripts/setup_kokoro_models.py
+python -m pytest
+python -m ruff check .
 ```
 
 Pull the baseline local models:
