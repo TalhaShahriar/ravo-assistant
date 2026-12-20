@@ -65,3 +65,67 @@ def format_memories_as_context(entries: list[MemoryEntry]) -> str:
     for entry in entries:
         lines.append(f"- [#{entry.id} | {entry.category}] {entry.content}")
     return "\n".join(lines)
+
+
+class PreferenceStore:
+    """Persists configurable user preferences in SQLite."""
+
+    def __init__(self, db: MemoryDatabase) -> None:
+        self.db = db
+
+    def set(self, key: str, value: str) -> None:
+        """Create or update a preference key/value pair."""
+        k = key.strip().lower()
+        if not k:
+            raise ValueError("Preference key cannot be empty.")
+        self.db.conn.execute(
+            """
+            INSERT INTO preferences (key, value)
+            VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+            """,
+            (k, value.strip()),
+        )
+        self.db.conn.commit()
+
+    def get_all(self) -> dict[str, str]:
+        """Return all stored preferences."""
+        rows = self.db.conn.execute(
+            "SELECT key, value FROM preferences ORDER BY key ASC"
+        ).fetchall()
+        return {str(r["key"]): str(r["value"]) for r in rows}
+
+
+class ProjectStore:
+    """Persists project metadata and notes for relevant context retrieval."""
+
+    def __init__(self, db: MemoryDatabase) -> None:
+        self.db = db
+
+    def upsert(self, name: str, *, root_path: str = "", notes: str = "") -> None:
+        """Create or update a project context record."""
+        key = name.strip()
+        if not key:
+            raise ValueError("Project name cannot be empty.")
+        self.db.conn.execute(
+            """
+            INSERT INTO projects (name, root_path, notes)
+            VALUES (?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                root_path = excluded.root_path,
+                notes = excluded.notes,
+                updated_at = datetime('now')
+            """,
+            (key, root_path.strip(), notes.strip()),
+        )
+        self.db.conn.commit()
+
+    def get_context(self, name: str) -> str:
+        """Return formatted project context for `name`, or empty string if missing."""
+        row = self.db.conn.execute(
+            "SELECT name, root_path, notes FROM projects WHERE lower(name) = lower(?)",
+            (name.strip(),),
+        ).fetchone()
+        if row is None:
+            return ""
+        return f"{row['name']} (root={row['root_path']}): {row['notes']}".strip()

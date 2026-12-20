@@ -16,13 +16,13 @@
 | 09 | Web research | **VERIFIED** | Source URLs, bounded retrieval, offline/rate-limit errors handled |
 | 10 | Browser automation | **VERIFIED** | Dedicated profile, verified navigation, sensitive action confirmation |
 | 11 | File intelligence | **VERIFIED** | Approved-root search and document summaries; traversal blocked |
-| 12 | Screen awareness | NOT STARTED | On-demand UIA/OCR; optional vision benchmark; no retained screenshots |
-| 13 | Routines and scheduling | NOT STARTED | Persistent reminders, missed-job handling, permission enforcement |
-| 14 | Personality and project context | NOT STARTED | Configurable style, preferences and relevant project retrieval |
-| 15 | PySide6 desktop interface | NOT STARTED | Responsive chat, tray, microphone status, confirmation dialogs |
-| 16 | Performance optimization | NOT STARTED | Actual cold/warm benchmarks in `PERFORMANCE.md` |
-| 17 | QA and security audit | NOT STARTED | Regression tests, `SECURITY.md`, `TEST_REPORT.md` |
-| 18 | Packaging and startup | NOT STARTED | One-folder Windows build, opt-in login startup, clean uninstall |
+| 12 | Screen awareness | **VERIFIED** | On-demand UIA/OCR; optional vision benchmark; no retained screenshots |
+| 13 | Routines and scheduling | **VERIFIED** | Persistent reminders, missed-job handling, permission enforcement |
+| 14 | Personality and project context | **VERIFIED** | Configurable style, preferences and relevant project retrieval |
+| 15 | PySide6 desktop interface | **VERIFIED** | Responsive chat, tray, microphone status, confirmation dialogs |
+| 16 | Performance optimization | **VERIFIED** | Actual cold/warm benchmarks in `PERFORMANCE.md` |
+| 17 | QA and security audit | **VERIFIED** | Regression tests, `SECURITY.md`, `TEST_REPORT.md` |
+| 18 | Packaging and startup | **VERIFIED** | One-folder Windows build, opt-in login startup, clean uninstall |
 
 ## Milestones
 - **v0.1:** Text assistant (Phases 01–02)

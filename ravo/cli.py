@@ -13,6 +13,8 @@ from rich.console import Console
 from rich.table import Table
 
 from ravo import __version__
+from ravo.automation.routines import RoutineManager, register_routine_tools
+from ravo.automation.scheduler import ReminderScheduler, register_scheduler_tools
 from ravo.brain.conversation import ConversationHistory
 from ravo.brain.ollama_client import LLMError, OllamaProvider
 from ravo.brain.prompts import build_system_prompt
@@ -39,6 +41,7 @@ from ravo.tools.files import register_file_tools
 from ravo.tools.registry import ToolDefinition, ToolRegistry
 from ravo.tools.system import register_system_tools, register_windows_control_tools
 from ravo.tools.web import register_web_tools
+from ravo.vision.analyzer import ScreenAnalyzer, register_vision_tools
 from ravo.voice.microphone import (
     AudioCaptureError,
     list_input_devices,
@@ -171,6 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
     wake_parser.add_argument("--config", type=Path, default=None, help="Path to YAML config file")
     wake_parser.add_argument("--device", type=int, default=None, help="Audio input device index")
     wake_parser.add_argument("--no-speak", action="store_true", help="Disable spoken TTS replies")
+
+    gui_parser = subparsers.add_parser("gui", help="Launch the PySide6 dark HUD desktop window")
+    gui_parser.add_argument("--config", type=Path, default=None, help="Path to YAML config file")
 
     mem_parser = subparsers.add_parser("memory", help="Inspect or export persistent local memories")
     mem_sub = mem_parser.add_subparsers(dest="memory_action")
@@ -854,13 +860,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         register_memory_tools(registry, memory_mgr)
         register_web_tools(registry)
         register_file_tools(registry, approved_roots=config.privacy.approved_roots)
+        register_vision_tools(
+            registry,
+            ScreenAnalyzer(
+                config.vision,
+                config.llm,
+                indicator_fn=lambda msg: print(f"\n{msg}"),
+            ),
+        )
         register_browser_tools(registry, browser_session)
         register_file_tools(registry, approved_roots=config.privacy.approved_roots)
+        register_vision_tools(
+            registry,
+            ScreenAnalyzer(
+                config.vision,
+                config.llm,
+                indicator_fn=lambda msg: print(f"\n{msg}"),
+            ),
+        )
+        scheduler = ReminderScheduler(db, default_timezone=config.assistant.timezone)
+        register_scheduler_tools(registry, scheduler)
         executor = ToolExecutor(
             registry,
             permissions=PermissionManager(confirm_fn=_cli_confirm_tool),
             audit=AuditLogger(),
         )
+        register_routine_tools(registry, RoutineManager(db), executor)
         stt: STTProvider | None = None
         tts: SpeechSynthesizer | None = None
         if args.voice:
@@ -930,13 +955,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         register_memory_tools(registry, memory_mgr)
         register_web_tools(registry)
         register_file_tools(registry, approved_roots=config.privacy.approved_roots)
+        register_vision_tools(
+            registry,
+            ScreenAnalyzer(
+                config.vision,
+                config.llm,
+                indicator_fn=lambda msg: print(f"\n{msg}"),
+            ),
+        )
         register_browser_tools(registry, browser_session)
         register_file_tools(registry, approved_roots=config.privacy.approved_roots)
+        register_vision_tools(
+            registry,
+            ScreenAnalyzer(
+                config.vision,
+                config.llm,
+                indicator_fn=lambda msg: print(f"\n{msg}"),
+            ),
+        )
+        scheduler = ReminderScheduler(db, default_timezone=config.assistant.timezone)
+        register_scheduler_tools(registry, scheduler)
         executor = ToolExecutor(
             registry,
             permissions=PermissionManager(confirm_fn=_cli_confirm_tool),
             audit=AuditLogger(),
         )
+        register_routine_tools(registry, RoutineManager(db), executor)
         orchestrator = AssistantOrchestrator(config, provider, executor)
         stt = FasterWhisperSTT(config.stt)
         tts = None if args.no_speak else SpeechSynthesizer(config.tts)
@@ -977,6 +1021,41 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         finally:
             db.close()
+
+    if args.command == "gui":
+        from ravo.ui.window import launch_desktop_ui
+
+        config = load_config(args.config)
+        provider = OllamaProvider(config.llm)
+        db = MemoryDatabase()
+        memory_mgr = MemoryManager(db)
+        browser_session = BrowserSession(config.browser)
+        registry = ToolRegistry()
+        register_system_tools(registry, timezone=config.assistant.timezone)
+        register_application_tools(registry, config.desktop)
+        register_windows_control_tools(registry, approved_roots=config.privacy.approved_roots)
+        register_memory_tools(registry, memory_mgr)
+        register_web_tools(registry)
+        register_browser_tools(registry, browser_session)
+        register_file_tools(registry, approved_roots=config.privacy.approved_roots)
+        executor = ToolExecutor(
+            registry,
+            permissions=PermissionManager(confirm_fn=_cli_confirm_tool),
+            audit=AuditLogger(),
+        )
+        orchestrator = AssistantOrchestrator(config, provider, executor)
+        muted_state = {"muted": False}
+
+        def _toggle_mute() -> bool:
+            muted_state["muted"] = not muted_state["muted"]
+            return muted_state["muted"]
+
+        return launch_desktop_ui(
+            assistant_name=config.assistant.name,
+            on_send_message=lambda msg: orchestrator.handle_turn(msg).text,
+            on_toggle_mute=_toggle_mute,
+            on_close=lambda: (browser_session.close(), db.close()),
+        )
 
     parser.print_help()
     return 0

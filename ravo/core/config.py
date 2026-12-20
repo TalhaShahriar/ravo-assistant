@@ -16,6 +16,8 @@ class AssistantConfig(BaseModel):
     language: str = "en"
     response_style: str = "concise"
     timezone: str = "Asia/Dhaka"
+    address_user_as: str | None = None
+    personality_traits: str = "calm, composed, precise, subtly witty"
 
 
 class LLMConfig(BaseModel):
@@ -135,6 +137,15 @@ class BrowserConfig(BaseModel):
     max_page_chars: int = Field(default=3000, ge=500, le=20000)
 
 
+class VisionConfig(BaseModel):
+    """On-demand screen awareness settings (no default screenshot retention)."""
+
+    monitor_index: int = Field(default=1, ge=0, le=16)
+    max_chars: int = Field(default=4000, ge=500, le=20000)
+    tesseract_cmd: str | None = None
+    vision_model: str | None = None
+
+
 class RavoConfig(BaseModel):
     """Root application configuration."""
 
@@ -145,6 +156,7 @@ class RavoConfig(BaseModel):
     wake: WakeConfig = Field(default_factory=WakeConfig)
     desktop: DesktopConfig = Field(default_factory=DesktopConfig)
     browser: BrowserConfig = Field(default_factory=BrowserConfig)
+    vision: VisionConfig = Field(default_factory=VisionConfig)
     performance: PerformanceConfig = Field(default_factory=PerformanceConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
 

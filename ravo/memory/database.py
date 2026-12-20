@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _MIGRATION_V1 = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -84,6 +84,28 @@ CREATE TABLE IF NOT EXISTS tool_history (
 );
 """
 
+_MIGRATION_V2 = """
+CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message TEXT NOT NULL,
+    due_at_utc TEXT NOT NULL,
+    timezone TEXT NOT NULL DEFAULT 'Asia/Dhaka',
+    status TEXT NOT NULL DEFAULT 'pending',
+    missed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    triggered_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS routines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    steps_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
 
 class MemoryDatabase:
     """Manages local SQLite connection and schema migrations."""
@@ -113,6 +135,10 @@ class MemoryDatabase:
         if current < 1:
             self.conn.executescript(_MIGRATION_V1)
             self.conn.execute("INSERT INTO schema_migrations (version) VALUES (?)", (1,))
+            self.conn.commit()
+        if current < 2:
+            self.conn.executescript(_MIGRATION_V2)
+            self.conn.execute("INSERT INTO schema_migrations (version) VALUES (?)", (2,))
             self.conn.commit()
 
     def schema_version(self) -> int:

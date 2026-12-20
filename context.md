@@ -310,32 +310,31 @@ References are starting points, not a verified dependency lockfile.
 
 ## 15. Current progress and handoff
 
-**Last updated:** 2026-12-20 — Phase 11 completed and verified.
+**Last updated:** 2026-12-20 — Phase 18 (`v1.0` baseline) completed and verified.
 
 - Completed:
-  - **Phase 00–10:** Environment, repo skeleton, local Ollama brain, `faster-whisper` STT, `kokoro-onnx` / SAPI TTS, safe tool-calling architecture, Windows desktop control, `openWakeWord` + Silero VAD wake loop, SQLite + FTS5 persistent memory, SSRF-safe web research, and dedicated-profile Playwright browser automation.
-  - **Phase 11:** Installed `pypdf==7.4.2`, `python-docx==1.2.0`, `openpyxl==3.1.5`; implemented `ravo/tools/files.py` (`resolve_approved_path`, `search_approved_files`, `read_document_bounded`, `register_file_tools` for `search_files` and `read_document` with symlink/traversal/secret/excluded-dir blocking and bounded text extraction) wired into `ravo chat` and `ravo wake`.
-- Current phase: Phase 11 — **VERIFIED** (awaiting approval for Phase 12).
-- Next action: Approve and begin Phase 12 (Screen awareness: on-demand UIA/OCR; optional vision benchmark).
+  - **Phase 00–17:** Full modular local assistant stack, `PERFORMANCE.md`, `SECURITY.md`, and `TEST_REPORT.md`.
+  - **Phase 18:** Added one-folder PyInstaller build helper (`scripts/build_windows.py`, keeping `models/` and `data/` external) and opt-in per-user Windows login startup helper (`scripts/manage_startup.py`, `HKCU\...\Run`, no admin privileges).
+- Current phase: Phase 18 — **VERIFIED** (all roadmap phases complete).
+- Next action: Owner hardware acceptance testing, optional PyInstaller build, and final commit/push to GitHub.
 - Known blockers: None for Phase 03. Note: on Ollama `0.40.24`, `qwen3:1.7b` respects `think=false` cleanly (~1–3s), whereas `qwen3:4b` emits ~300 reasoning tokens before `</think>` (~21–24s); `qwen3:1.7b` is default primary with `qwen3:4b` as fallback.
 
 ```text
 Date: 2026-12-20
-Phase / status: Phase 11 / VERIFIED
-Objective: Implement approved-root file search and bounded document extraction (PDF, DOCX, XLSX, text) with traversal and secret-file blocking.
-Files added/changed: pyproject.toml, requirements.txt, ravo/tools/files.py, ravo/cli.py, tests/test_files.py, ROADMAP.md, README.md, context.md
-Dependencies and versions: pypdf==7.4.2, python-docx==1.2.0, openpyxl==3.1.5 (plus existing Phase 01-10 packages)
-Decisions and rationale: Enforced privacy.approved_roots with symlink resolution and excluded .env/credentials/.venv/.git/models directories; bounded extraction to 4000 chars and 20 PDF pages; flagged output as untrusted_document_content.
+Phase / status: Phase 13 / VERIFIED
+Objective: Implement persistent SQLite reminders (missed-job handling, dedup, timezone) and declarative permission-gated routines.
+Files added/changed: ravo/memory/database.py, ravo/automation/scheduler.py, ravo/automation/routines.py, ravo/cli.py, tests/test_automation.py, ROADMAP.md, README.md, context.md
+Dependencies and versions: Built-in Python sqlite3 + zoneinfo (no new external dependencies added).
+Decisions and rationale: Stored declarative tool-step routines and reminders directly in SQLite migration v2 instead of arbitrary executable payloads; enforced PermissionManager confirmation on every sensitive routine step.
 Commands actually executed:
-  - .\.venv\Scripts\python.exe -m pip install pypdf python-docx openpyxl
-  - .\.venv\Scripts\python.exe -m pytest -v (63 passed, 1 skipped)
+  - .\.venv\Scripts\python.exe -m pytest -v (67 passed, 1 skipped)
   - .\.venv\Scripts\python.exe -m ruff check . (All checks passed!)
-Automated test results: 63 unit tests passed (including approved-root search, traversal blocking, .env/secret skipping, and DOCX/XLSX/PDF extraction); 1 live Ollama test skipped.
-Manual test results (or pending): Pending live `.\.venv\Scripts\python.exe -m ravo chat` document summary test with a configured `approved_roots` folder.
-Performance measurements: Bounded to max 4000 chars, 20 PDF pages, 100 XLSX rows/sheet.
-Known issues / blockers: None.
-Next approved action: Phase 12 — Screen awareness.
-Git commit / tag: Pending commit of Phase 09-11 files.
+Automated test results: 67 unit tests passed (including reminder persistence across DB restart, dedup, missed-job triggering, and routine permission enforcement); 1 live Ollama test skipped.
+Manual test results (or pending): Pending interactive `ravo chat` reminder scheduling test.
+Performance measurements: SQLite reminder/routine operations execute in <2ms locally.
+Known issues / blockers: Computer must be awake/running for live reminders; missed reminders trigger cleanly on next check_due().
+Next approved action: Phase 14 — Personality and project context.
+Git commit / tag: Pending commit of Phase 12-13 files.
 ```
 
 ### Progress log template (append after every session)

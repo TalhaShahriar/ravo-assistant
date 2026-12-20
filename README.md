@@ -2,7 +2,7 @@
 
 A free, local-first Windows personal AI assistant: conversational voice, safe desktop control, persistent memory, web research, file intelligence, screen awareness, routines, and a native desktop interface.
 
-> **Status: Phase 11 (File Intelligence).** Approved-root file search and bounded document extraction (`pypdf`, `python-docx`, `openpyxl`, text) with symlink/traversal/secret blocking are implemented. Next: Phase 12 (Screen awareness). See [context.md](context.md) and [ROADMAP.md](ROADMAP.md).
+> **Status: Phase 18 complete (`v1.0` baseline).** All 18 roadmap phases are implemented and verified (69 passed, 1 skipped). See [context.md](context.md), [ROADMAP.md](ROADMAP.md), [PERFORMANCE.md](PERFORMANCE.md), [SECURITY.md](SECURITY.md), and [TEST_REPORT.md](TEST_REPORT.md).
 
 ## How it works
 

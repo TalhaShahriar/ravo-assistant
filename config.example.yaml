@@ -3,6 +3,8 @@ assistant:
   language: en
   response_style: concise
   timezone: Asia/Dhaka
+  address_user_as: null
+  personality_traits: calm, composed, precise, subtly witty
 
 llm:
   provider: ollama
@@ -63,6 +65,12 @@ browser:
   headless: false
   timeout_ms: 15000
   max_page_chars: 3000
+
+vision:
+  monitor_index: 1
+  max_chars: 4000
+  tesseract_cmd: null
+  vision_model: null
 
 performance:
   max_concurrent_heavy_inference: 1
