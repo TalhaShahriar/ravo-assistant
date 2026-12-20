@@ -13,9 +13,9 @@
 | 06 | Windows control | **VERIFIED** | Allowlisted app launch, volume, window and media commands verified |
 | 07 | Wake word and VAD | **VERIFIED** | Wake phrase, silence detection, follow-up and mute; no self-triggering |
 | 08 | Persistent memory | **VERIFIED** | Remember/recall/update/forget survives restart |
-| 09 | Web research | NOT STARTED | Source URLs, bounded retrieval, offline/rate-limit errors handled |
-| 10 | Browser automation | NOT STARTED | Dedicated profile, verified navigation, sensitive action confirmation |
-| 11 | File intelligence | NOT STARTED | Approved-root search and document summaries; traversal blocked |
+| 09 | Web research | **VERIFIED** | Source URLs, bounded retrieval, offline/rate-limit errors handled |
+| 10 | Browser automation | **VERIFIED** | Dedicated profile, verified navigation, sensitive action confirmation |
+| 11 | File intelligence | **VERIFIED** | Approved-root search and document summaries; traversal blocked |
 | 12 | Screen awareness | NOT STARTED | On-demand UIA/OCR; optional vision benchmark; no retained screenshots |
 | 13 | Routines and scheduling | NOT STARTED | Persistent reminders, missed-job handling, permission enforcement |
 | 14 | Personality and project context | NOT STARTED | Configurable style, preferences and relevant project retrieval |

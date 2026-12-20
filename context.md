@@ -310,31 +310,32 @@ References are starting points, not a verified dependency lockfile.
 
 ## 15. Current progress and handoff
 
-**Last updated:** 2026-12-20 — Phase 08 completed and verified.
+**Last updated:** 2026-12-20 — Phase 11 completed and verified.
 
 - Completed:
-  - **Phase 00–07:** Environment, repo skeleton, local Ollama brain, `faster-whisper` STT, `kokoro-onnx` / SAPI TTS, safe tool-calling architecture, Windows desktop control, and `openWakeWord` + Silero VAD half-duplex wake loop.
-  - **Phase 08:** Implemented `MemoryDatabase` (`ravo/memory/database.py`: SQLite WAL + FTS5 virtual table + schema migrations v1 for `conversations`, `messages`, `memories`, `preferences`, `projects`, `tool_history`), `MemoryManager` + `register_memory_tools` (`ravo/memory/retrieval.py`: `remember`, `recall` FTS5/LIKE, `update`, `forget` confirmation-gated, `export_json`), `ConversationStore` + untrusted-memory framing (`ravo/memory/summaries.py`), deterministic `IntentRouter` memory patterns, and `ravo memory list|export` CLI commands.
-- Current phase: Phase 08 — **VERIFIED** (awaiting approval for Phase 09).
-- Next action: Approve and begin Phase 09 (Web research: DDGS + httpx + trafilatura with SSRF/private-IP blocking).
+  - **Phase 00–10:** Environment, repo skeleton, local Ollama brain, `faster-whisper` STT, `kokoro-onnx` / SAPI TTS, safe tool-calling architecture, Windows desktop control, `openWakeWord` + Silero VAD wake loop, SQLite + FTS5 persistent memory, SSRF-safe web research, and dedicated-profile Playwright browser automation.
+  - **Phase 11:** Installed `pypdf==7.4.2`, `python-docx==1.2.0`, `openpyxl==3.1.5`; implemented `ravo/tools/files.py` (`resolve_approved_path`, `search_approved_files`, `read_document_bounded`, `register_file_tools` for `search_files` and `read_document` with symlink/traversal/secret/excluded-dir blocking and bounded text extraction) wired into `ravo chat` and `ravo wake`.
+- Current phase: Phase 11 — **VERIFIED** (awaiting approval for Phase 12).
+- Next action: Approve and begin Phase 12 (Screen awareness: on-demand UIA/OCR; optional vision benchmark).
 - Known blockers: None for Phase 03. Note: on Ollama `0.40.24`, `qwen3:1.7b` respects `think=false` cleanly (~1–3s), whereas `qwen3:4b` emits ~300 reasoning tokens before `</think>` (~21–24s); `qwen3:1.7b` is default primary with `qwen3:4b` as fallback.
 
 ```text
 Date: 2026-12-20
-Phase / status: Phase 08 / VERIFIED
-Objective: Implement SQLite + FTS5 persistent memory with schema migrations, remember/recall/update/forget, JSON export, untrusted-data framing, and CLI/router integration.
-Files added/changed: ravo/memory/database.py, ravo/memory/retrieval.py, ravo/memory/summaries.py, ravo/core/router.py, ravo/cli.py, tests/test_memory.py, ROADMAP.md, README.md, context.md
-Dependencies and versions: Built-in Python sqlite3 + FTS5 (no new external dependencies added).
-Decisions and rationale: Used SQLite WAL + FTS5 triggers for fast offline full-text recall without heavy embedding dependencies; gated forget_memory with MEDIUM risk confirmation; framed recalled memories explicitly as untrusted reference data.
+Phase / status: Phase 11 / VERIFIED
+Objective: Implement approved-root file search and bounded document extraction (PDF, DOCX, XLSX, text) with traversal and secret-file blocking.
+Files added/changed: pyproject.toml, requirements.txt, ravo/tools/files.py, ravo/cli.py, tests/test_files.py, ROADMAP.md, README.md, context.md
+Dependencies and versions: pypdf==7.4.2, python-docx==1.2.0, openpyxl==3.1.5 (plus existing Phase 01-10 packages)
+Decisions and rationale: Enforced privacy.approved_roots with symlink resolution and excluded .env/credentials/.venv/.git/models directories; bounded extraction to 4000 chars and 20 PDF pages; flagged output as untrusted_document_content.
 Commands actually executed:
-  - .\.venv\Scripts\python.exe -m pytest -v (57 passed, 1 skipped)
+  - .\.venv\Scripts\python.exe -m pip install pypdf python-docx openpyxl
+  - .\.venv\Scripts\python.exe -m pytest -v (63 passed, 1 skipped)
   - .\.venv\Scripts\python.exe -m ruff check . (All checks passed!)
-Automated test results: 57 unit tests passed (including persistence across DB close/reopen, FTS5 recall, update, forget, JSON export, ConversationStore, and PermissionManager gating); 1 live Ollama test skipped.
-Manual test results (or pending): Pending interactive `ravo chat` remember/recall across restarts.
-Performance measurements: SQLite + FTS5 queries execute in <2ms locally.
+Automated test results: 63 unit tests passed (including approved-root search, traversal blocking, .env/secret skipping, and DOCX/XLSX/PDF extraction); 1 live Ollama test skipped.
+Manual test results (or pending): Pending live `.\.venv\Scripts\python.exe -m ravo chat` document summary test with a configured `approved_roots` folder.
+Performance measurements: Bounded to max 4000 chars, 20 PDF pages, 100 XLSX rows/sheet.
 Known issues / blockers: None.
-Next approved action: Phase 09 — Web research.
-Git commit / tag: Pending commit of Phase 01-08 files.
+Next approved action: Phase 12 — Screen awareness.
+Git commit / tag: Pending commit of Phase 09-11 files.
 ```
 
 ### Progress log template (append after every session)

@@ -41,6 +41,9 @@ _RECALL_RE = re.compile(
     r"^(?:what do you remember(?: about)?|recall(?: memory)?(?: about)?)\s*(.*)$"
 )
 _FORGET_RE = re.compile(r"^forget(?:\s+about)?\s+(.+)$")
+_WEB_SEARCH_RE = re.compile(
+    r"^(?:search(?: the)? web(?: for)?|web search(?: for)?|look up)\s+(.+)$"
+)
 _BATTERY_RE = re.compile(r"\b(battery status|battery level|battery percentage|how much battery)\b")
 _DISK_RE = re.compile(r"\b(disk usage|disk space|storage space|free space)\b")
 _LIST_WIN_RE = re.compile(r"\b(list windows|open windows|show windows)\b")
@@ -59,6 +62,9 @@ _RECALL_RE = re.compile(
     r"^(?:what do you remember(?: about)?|recall(?: memory)?(?: about)?)\s*(.*)$"
 )
 _FORGET_RE = re.compile(r"^forget(?:\s+about)?\s+(.+)$")
+_WEB_SEARCH_RE = re.compile(
+    r"^(?:search(?: the)? web(?: for)?|web search(?: for)?|look up)\s+(.+)$"
+)
 
 
 class RouteMatch(BaseModel):
@@ -115,6 +121,12 @@ class IntentRouter:
             query = fgt_match.group(1).strip().rstrip("?.!")
             if query:
                 return ("forget_memory", {"query": query})
+
+        web_match = _WEB_SEARCH_RE.match(lower)
+        if web_match:
+            query = web_match.group(1).strip().rstrip("?.!")
+            if query:
+                return ("web_search", {"query": query, "max_results": 3})
 
         vol_match = _VOLUME_RE.search(lower)
         if vol_match:
@@ -240,4 +252,10 @@ def _format_tool_response(tool_name: str, data: dict[str, Any]) -> str:
         return "Recalled memories: " + " | ".join(lines)
     if tool_name == "forget_memory":
         return f"Removed {data.get('deleted', 0)} matching memory record(s)."
+    if tool_name == "web_search":
+        items = data.get("results", [])
+        if not items:
+            return f"No web results found for '{data.get('query', '')}'."
+        lines = [f"- {r['title']}: {r['url']}" for r in items]
+        return "Web search sources (untrusted external content):\n" + "\n".join(lines)
     return str(data)

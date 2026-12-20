@@ -33,9 +33,12 @@ from ravo.memory.retrieval import MemoryManager, register_memory_tools
 from ravo.security.audit import AuditLogger
 from ravo.security.permissions import PermissionManager
 from ravo.tools.applications import register_application_tools
+from ravo.tools.browser import BrowserSession, register_browser_tools
 from ravo.tools.executor import ToolExecutor
+from ravo.tools.files import register_file_tools
 from ravo.tools.registry import ToolDefinition, ToolRegistry
 from ravo.tools.system import register_system_tools, register_windows_control_tools
+from ravo.tools.web import register_web_tools
 from ravo.voice.microphone import (
     AudioCaptureError,
     list_input_devices,
@@ -843,11 +846,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         provider = OllamaProvider(config.llm)
         db = MemoryDatabase()
         memory_mgr = MemoryManager(db)
+        browser_session = BrowserSession(config.browser)
         registry = ToolRegistry()
         register_system_tools(registry, timezone=config.assistant.timezone)
         register_application_tools(registry, config.desktop)
         register_windows_control_tools(registry, approved_roots=config.privacy.approved_roots)
         register_memory_tools(registry, memory_mgr)
+        register_web_tools(registry)
+        register_file_tools(registry, approved_roots=config.privacy.approved_roots)
+        register_browser_tools(registry, browser_session)
+        register_file_tools(registry, approved_roots=config.privacy.approved_roots)
         executor = ToolExecutor(
             registry,
             permissions=PermissionManager(confirm_fn=_cli_confirm_tool),
@@ -876,6 +884,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         finally:
             if tts is not None:
                 tts.close()
+            browser_session.close()
             db.close()
 
     if args.command == "devices":
@@ -913,11 +922,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         provider = OllamaProvider(config.llm)
         db = MemoryDatabase()
         memory_mgr = MemoryManager(db)
+        browser_session = BrowserSession(config.browser)
         registry = ToolRegistry()
         register_system_tools(registry, timezone=config.assistant.timezone)
         register_application_tools(registry, config.desktop)
         register_windows_control_tools(registry, approved_roots=config.privacy.approved_roots)
         register_memory_tools(registry, memory_mgr)
+        register_web_tools(registry)
+        register_file_tools(registry, approved_roots=config.privacy.approved_roots)
+        register_browser_tools(registry, browser_session)
+        register_file_tools(registry, approved_roots=config.privacy.approved_roots)
         executor = ToolExecutor(
             registry,
             permissions=PermissionManager(confirm_fn=_cli_confirm_tool),
@@ -937,6 +951,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         finally:
             if tts is not None:
                 tts.close()
+            browser_session.close()
             db.close()
 
     if args.command == "memory":

@@ -2,7 +2,7 @@
 
 A free, local-first Windows personal AI assistant: conversational voice, safe desktop control, persistent memory, web research, file intelligence, screen awareness, routines, and a native desktop interface.
 
-> **Status: Phase 08 (Persistent Memory — `v0.3` complete).** Local SQLite + FTS5 memory (`remember`, `recall`, `update`, `forget`, JSON export, conversation persistence) is implemented. Next: Phase 09 (Web research). See [context.md](context.md) and [ROADMAP.md](ROADMAP.md).
+> **Status: Phase 11 (File Intelligence).** Approved-root file search and bounded document extraction (`pypdf`, `python-docx`, `openpyxl`, text) with symlink/traversal/secret blocking are implemented. Next: Phase 12 (Screen awareness). See [context.md](context.md) and [ROADMAP.md](ROADMAP.md).
 
 ## How it works
 

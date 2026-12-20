@@ -126,6 +126,15 @@ class DesktopConfig(BaseModel):
     )
 
 
+class BrowserConfig(BaseModel):
+    """Dedicated Playwright Chromium browser automation settings."""
+
+    profile_dir: str = "data/browser_profile"
+    headless: bool = False
+    timeout_ms: int = Field(default=15000, ge=2000, le=60000)
+    max_page_chars: int = Field(default=3000, ge=500, le=20000)
+
+
 class RavoConfig(BaseModel):
     """Root application configuration."""
 
@@ -135,6 +144,7 @@ class RavoConfig(BaseModel):
     tts: TTSConfig = Field(default_factory=TTSConfig)
     wake: WakeConfig = Field(default_factory=WakeConfig)
     desktop: DesktopConfig = Field(default_factory=DesktopConfig)
+    browser: BrowserConfig = Field(default_factory=BrowserConfig)
     performance: PerformanceConfig = Field(default_factory=PerformanceConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
 
