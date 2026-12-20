@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from threading import Event
@@ -14,6 +16,8 @@ from ravo.security.audit import AuditLogger
 from ravo.security.permissions import PermissionManager
 from ravo.tools.registry import ToolRegistry, ToolResult
 
+_log = logging.getLogger(__name__)
+
 
 class ToolExecutor:
     """Validates, authorizes, executes, and audits registered tools."""
@@ -23,10 +27,22 @@ class ToolExecutor:
         registry: ToolRegistry,
         permissions: PermissionManager | None = None,
         audit: AuditLogger | None = None,
+        history_recorder: Callable[[str, bool, float], None] | None = None,
+        *,
+        max_workers: int = 4,
     ) -> None:
         self.registry = registry
         self.permissions = permissions or PermissionManager()
         self.audit = audit
+        self._history_recorder = history_recorder
+        self._pool = ThreadPoolExecutor(
+            max_workers=max(1, max_workers),
+            thread_name_prefix="ravo-tool",
+        )
+
+    def close(self) -> None:
+        """Shut down the reusable tool execution thread pool."""
+        self._pool.shutdown(wait=False, cancel_futures=True)
 
     def execute(
         self,
@@ -81,8 +97,7 @@ class ToolExecutor:
             )
             return ToolResult(tool_name=tool_name, ok=False, error=decision.reason)
 
-        executor = ThreadPoolExecutor(max_workers=1)
-        future = executor.submit(tool.handler, validated_model)
+        future = self._pool.submit(tool.handler, validated_model)
         try:
             data = future.result(timeout=tool.timeout_seconds)
             elapsed = round(time.perf_counter() - start, 4)
@@ -103,8 +118,6 @@ class ToolExecutor:
                 tool_name, validated_dict, allowed=True, ok=False, duration_s=elapsed, error=err
             )
             return ToolResult(tool_name=tool_name, ok=False, error=err, duration_s=elapsed)
-        finally:
-            executor.shutdown(wait=False, cancel_futures=True)
 
     def _log(
         self,
@@ -125,3 +138,8 @@ class ToolExecutor:
                 duration_s=duration_s,
                 error=error,
             )
+        if self._history_recorder is not None:
+            try:
+                self._history_recorder(tool_name, ok, duration_s)
+            except Exception as exc:
+                _log.debug("Failed to record tool history for %s: %s", tool_name, exc)

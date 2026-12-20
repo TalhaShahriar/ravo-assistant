@@ -42,6 +42,19 @@ def _is_missing_model_error(exc: ollama.ResponseError) -> bool:
     return status == 404 or "not found" in msg
 
 
+def _has_memory_for_fallback(model_name: str, min_available_mb: int = 3200) -> bool:
+    """Guard against llama-server OOM crashes (0xc0000409) when falling back to larger models."""
+    if "1.7b" in model_name.lower() or "1b" in model_name.lower() or "0.5b" in model_name.lower():
+        return True
+    try:
+        import psutil
+
+        avail_mb = psutil.virtual_memory().available / (1024 * 1024)
+        return avail_mb >= min_available_mb
+    except Exception:
+        return True
+
+
 def _strip_thinking_prefix(text: str) -> str:
     end_idx = text.find("</think>")
     if end_idx != -1:
@@ -109,8 +122,45 @@ class OllamaProvider:
     ) -> tuple[str, list[dict[str, Any]], GenerationMetrics]:
         """Run a non-streaming Ollama chat turn that may return native tool calls."""
         target_model = model or self.config.model
+        allow_fallback = (
+            model is None
+            and bool(self.config.fallback_model)
+            and self.config.fallback_model != target_model
+        )
+        try:
+            return self._chat_with_tools_once(
+                messages,
+                tools=tools,
+                model_name=target_model,
+                fallback_used=False,
+                cancel_event=cancel_event,
+            )
+        except ModelNotFoundError:
+            if not allow_fallback or not _has_memory_for_fallback(self.config.fallback_model):
+                raise
+            return self._chat_with_tools_once(
+                messages,
+                tools=tools,
+                model_name=self.config.fallback_model,
+                fallback_used=True,
+                cancel_event=cancel_event,
+            )
+
+    def _chat_with_tools_once(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]],
+        model_name: str,
+        fallback_used: bool,
+        cancel_event: Event | None = None,
+    ) -> tuple[str, list[dict[str, Any]], GenerationMetrics]:
         if cancel_event is not None and cancel_event.is_set():
-            return "", [], GenerationMetrics(model=target_model, cancelled=True)
+            return (
+                "",
+                [],
+                GenerationMetrics(model=model_name, fallback_used=fallback_used, cancelled=True),
+            )
 
         options = {
             "num_ctx": self.config.num_ctx,
@@ -121,7 +171,7 @@ class OllamaProvider:
         start = time.perf_counter()
         try:
             response = self._client.chat(
-                model=target_model,
+                model=model_name,
                 messages=messages,
                 tools=tools or None,
                 stream=False,
@@ -132,16 +182,16 @@ class OllamaProvider:
         except ollama.ResponseError as exc:
             if _is_missing_model_error(exc):
                 raise ModelNotFoundError(
-                    f"Model {target_model!r} is not installed in Ollama. "
-                    f"Run: ollama pull {target_model}"
+                    f"Model {model_name!r} is not installed in Ollama. "
+                    f"Run: ollama pull {model_name}"
                 ) from exc
-            raise LLMError(f"Ollama error for {target_model!r}: {exc}") from exc
+            raise LLMError(f"Ollama error for {model_name!r}: {exc}") from exc
         except (httpx.ConnectError, ConnectionError, OSError) as exc:
             raise LLMUnavailableError(
                 f"Ollama is unreachable at {self.config.base_url}. Start Ollama and try again."
             ) from exc
         except httpx.TimeoutException as exc:
-            raise LLMTimeoutError(f"Ollama request timed out for {target_model!r}: {exc}") from exc
+            raise LLMTimeoutError(f"Ollama request timed out for {model_name!r}: {exc}") from exc
 
         wall_s = time.perf_counter() - start
         msg = _extract_attr(response, "message")
@@ -173,7 +223,8 @@ class OllamaProvider:
             else (eval_count / wall_s if wall_s > 0 and eval_count > 0 else 0.0)
         )
         metrics = GenerationMetrics(
-            model=target_model,
+            model=model_name,
+            fallback_used=fallback_used,
             total_duration_s=round(total_s, 3),
             prompt_eval_count=prompt_eval_count,
             eval_count=eval_count,
@@ -204,7 +255,7 @@ class OllamaProvider:
                 cancel_event=cancel_event,
             )
         except ModelNotFoundError:
-            if not allow_fallback:
+            if not allow_fallback or not _has_memory_for_fallback(self.config.fallback_model):
                 raise
             yield from self._stream_once(
                 messages,
@@ -308,6 +359,13 @@ class OllamaProvider:
             if filter_thinking and not seen_end_think and pending_buf:
                 # Model did not emit </think> (e.g. qwen3:1.7b or cancelled early): flush text.
                 yield StreamChunk(text=pending_buf, done=False)
+        except ollama.ResponseError as exc:
+            if _is_missing_model_error(exc):
+                raise ModelNotFoundError(
+                    f"Model {model_name!r} is not installed in Ollama. "
+                    f"Run: ollama pull {model_name}"
+                ) from exc
+            raise LLMError(f"Ollama error for {model_name!r}: {exc}") from exc
         except httpx.TimeoutException as exc:
             raise LLMTimeoutError(f"Ollama stream timed out for {model_name!r}: {exc}") from exc
         except (httpx.ConnectError, ConnectionError, OSError) as exc:

@@ -177,3 +177,59 @@ def test_ollama_provider_hides_thinking_when_think_false() -> None:
     assert reply == "Hi there!"
     assert metrics.eval_count == 20
 
+
+def test_ollama_provider_chat_with_tools_falls_back_on_missing_primary() -> None:
+    calls: list[str] = []
+
+    class ToolFallbackClient:
+        def chat(self, **kwargs):
+            model = kwargs["model"]
+            calls.append(model)
+            if model == "qwen3:4b":
+                raise ollama.ResponseError("model 'qwen3:4b' not found", status_code=404)
+            return {
+                "message": {"content": "ready from fallback", "tool_calls": []},
+                "eval_count": 3,
+                "prompt_eval_count": 4,
+            }
+
+    provider = OllamaProvider(
+        LLMConfig(model="qwen3:4b", fallback_model="qwen3:1.7b"),
+        client=ToolFallbackClient(),  # type: ignore[arg-type]
+    )
+    reply, tool_calls, metrics = provider.chat_with_tools(
+        [{"role": "user", "content": "hi"}],
+        tools=[],
+    )
+    assert calls == ["qwen3:4b", "qwen3:1.7b"]
+    assert reply == "ready from fallback"
+    assert tool_calls == []
+    assert metrics.model == "qwen3:1.7b"
+    assert metrics.fallback_used is True
+
+
+def test_ollama_provider_stream_catches_lazy_missing_model_error() -> None:
+    calls: list[str] = []
+
+    class Lazy404Client:
+        def chat(self, **kwargs):
+            model = kwargs["model"]
+            calls.append(model)
+            if model == "qwen3:4b":
+                def _lazy_fail():
+                    if False:
+                        yield {}
+                    raise ollama.ResponseError("model 'qwen3:4b' not found", status_code=404)
+
+                return _lazy_fail()
+            return iter([{"message": {"content": "ok"}, "done": True, "eval_count": 1}])
+
+    provider = OllamaProvider(
+        LLMConfig(model="qwen3:4b", fallback_model="qwen3:1.7b"),
+        client=Lazy404Client(),  # type: ignore[arg-type]
+    )
+    reply, metrics = provider.chat([ChatMessage(role="user", content="hi")])
+    assert calls == ["qwen3:4b", "qwen3:1.7b"]
+    assert reply == "ok"
+    assert metrics.fallback_used is True
+

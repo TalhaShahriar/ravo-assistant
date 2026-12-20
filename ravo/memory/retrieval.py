@@ -59,15 +59,16 @@ class MemoryManager:
         cleaned = content.strip()
         if not cleaned:
             raise ValueError("Memory content cannot be empty.")
-        cur = self.db.conn.execute(
-            "INSERT INTO memories (category, content, source) VALUES (?, ?, ?)",
-            (category.strip() or "general", cleaned, source.strip() or "user"),
-        )
-        self.db.conn.commit()
-        row = self.db.conn.execute(
-            "SELECT * FROM memories WHERE id = ?", (cur.lastrowid,)
-        ).fetchone()
-        return _row_to_entry(row)
+        with self.db.lock:
+            cur = self.db.conn.execute(
+                "INSERT INTO memories (category, content, source) VALUES (?, ?, ?)",
+                (category.strip() or "general", cleaned, source.strip() or "user"),
+            )
+            self.db.conn.commit()
+            row = self.db.conn.execute(
+                "SELECT * FROM memories WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return _row_to_entry(row)
 
     def recall(self, query: str, *, limit: int = 5) -> list[MemoryEntry]:
         """Search memories using FTS5 first, with a LIKE fallback."""
@@ -76,31 +77,32 @@ class MemoryManager:
             return self.list_recent(limit=limit)
 
         fts_q = _to_fts_query(cleaned)
-        if fts_q:
+        with self.db.lock:
+            if fts_q:
+                rows = self.db.conn.execute(
+                    """
+                    SELECT m.*
+                    FROM memories_fts f
+                    JOIN memories m ON m.id = f.rowid
+                    WHERE memories_fts MATCH ?
+                    ORDER BY bm25(memories_fts), m.id DESC
+                    LIMIT ?
+                    """,
+                    (fts_q, limit),
+                ).fetchall()
+                if rows:
+                    return [_row_to_entry(r) for r in rows]
+
             rows = self.db.conn.execute(
                 """
-                SELECT m.*
-                FROM memories_fts f
-                JOIN memories m ON m.id = f.rowid
-                WHERE memories_fts MATCH ?
-                ORDER BY bm25(memories_fts), m.id DESC
+                SELECT * FROM memories
+                WHERE content LIKE ? OR category LIKE ?
+                ORDER BY updated_at DESC, id DESC
                 LIMIT ?
                 """,
-                (fts_q, limit),
+                (f"%{cleaned}%", f"%{cleaned}%", limit),
             ).fetchall()
-            if rows:
-                return [_row_to_entry(r) for r in rows]
-
-        rows = self.db.conn.execute(
-            """
-            SELECT * FROM memories
-            WHERE content LIKE ? OR category LIKE ?
-            ORDER BY updated_at DESC, id DESC
-            LIMIT ?
-            """,
-            (f"%{cleaned}%", f"%{cleaned}%", limit),
-        ).fetchall()
-        return [_row_to_entry(r) for r in rows]
+            return [_row_to_entry(r) for r in rows]
 
     def update(
         self,
@@ -114,60 +116,68 @@ class MemoryManager:
         if not cleaned:
             raise ValueError("Updated memory content cannot be empty.")
 
-        if category is not None:
-            cur = self.db.conn.execute(
-                """
-                UPDATE memories
-                SET content = ?, category = ?, updated_at = datetime('now')
-                WHERE id = ?
-                """,
-                (cleaned, category.strip() or "general", memory_id),
-            )
-        else:
-            cur = self.db.conn.execute(
-                """
-                UPDATE memories
-                SET content = ?, updated_at = datetime('now')
-                WHERE id = ?
-                """,
-                (cleaned, memory_id),
-            )
-        self.db.conn.commit()
-        if cur.rowcount == 0:
-            return None
-        row = self.db.conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
-        return _row_to_entry(row) if row is not None else None
+        with self.db.lock:
+            if category is not None:
+                cur = self.db.conn.execute(
+                    """
+                    UPDATE memories
+                    SET content = ?, category = ?, updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (cleaned, category.strip() or "general", memory_id),
+                )
+            else:
+                cur = self.db.conn.execute(
+                    """
+                    UPDATE memories
+                    SET content = ?, updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (cleaned, memory_id),
+                )
+            self.db.conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = self.db.conn.execute(
+                "SELECT * FROM memories WHERE id = ?", (memory_id,)
+            ).fetchone()
+            return _row_to_entry(row) if row is not None else None
 
     def forget(self, *, memory_id: int | None = None, query: str | None = None) -> int:
         """Delete a memory by ID or matching query; returns number of deleted rows."""
-        if memory_id is not None:
-            cur = self.db.conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
-            self.db.conn.commit()
-            return int(cur.rowcount)
+        with self.db.lock:
+            if memory_id is not None:
+                cur = self.db.conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+                self.db.conn.commit()
+                return int(cur.rowcount)
 
-        if query is not None and query.strip():
-            matches = self.recall(query.strip(), limit=10)
-            if not matches:
-                return 0
-            ids = [m.id for m in matches]
-            placeholders = ",".join("?" for _ in ids)
-            cur = self.db.conn.execute(f"DELETE FROM memories WHERE id IN ({placeholders})", ids)
-            self.db.conn.commit()
-            return int(cur.rowcount)
+            if query is not None and query.strip():
+                matches = self.recall(query.strip(), limit=10)
+                if not matches:
+                    return 0
+                ids = [m.id for m in matches]
+                placeholders = ",".join("?" for _ in ids)
+                cur = self.db.conn.execute(
+                    f"DELETE FROM memories WHERE id IN ({placeholders})", ids
+                )
+                self.db.conn.commit()
+                return int(cur.rowcount)
 
         return 0
 
     def list_recent(self, *, limit: int = 20) -> list[MemoryEntry]:
         """Return most recently updated memories."""
-        rows = self.db.conn.execute(
-            "SELECT * FROM memories ORDER BY updated_at DESC, id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-        return [_row_to_entry(r) for r in rows]
+        with self.db.lock:
+            rows = self.db.conn.execute(
+                "SELECT * FROM memories ORDER BY updated_at DESC, id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [_row_to_entry(r) for r in rows]
 
     def export_json(self, dest_path: Path) -> int:
         """Export all memories to a local JSON file and return the record count."""
-        rows = self.db.conn.execute("SELECT * FROM memories ORDER BY id ASC").fetchall()
+        with self.db.lock:
+            rows = self.db.conn.execute("SELECT * FROM memories ORDER BY id ASC").fetchall()
         entries = [_row_to_entry(r).model_dump() for r in rows]
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         dest_path.write_text(json.dumps(entries, indent=2), encoding="utf-8")

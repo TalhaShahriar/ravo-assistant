@@ -94,3 +94,45 @@ def test_memory_tools_and_router_with_permission_gate(tmp_path: Path) -> None:
     assert r_fgt_ok.tool_result is not None and r_fgt_ok.tool_result.ok is True
     assert mgr.recall("coffee") == []
     db.close()
+
+
+def test_orchestrator_persists_conversation_and_tool_history(tmp_path: Path) -> None:
+    from ravo.core.assistant import AssistantOrchestrator
+    from ravo.core.config import RavoConfig
+    from ravo.core.interfaces import GenerationMetrics
+
+    class DummyProvider:
+        def chat_with_tools(self, messages, *, tools, model=None, cancel_event=None):
+            sys_msg = messages[0]["content"]
+            assert "units=metric" in sys_msg
+            assert "Ravo" in sys_msg
+            return "Stored reply.", [], GenerationMetrics(model="dummy", eval_count=2)
+
+    db = MemoryDatabase(tmp_path / "orch.db")
+    store = ConversationStore(db)
+    reg = ToolRegistry()
+    register_memory_tools(reg, MemoryManager(db))
+    executor = ToolExecutor(reg, history_recorder=db.record_tool_history)
+    orch = AssistantOrchestrator(
+        RavoConfig(),
+        DummyProvider(),
+        executor,
+        preferences={"units": "metric"},
+        project_context="Ravo: local AI assistant",
+        conversation_store=store,
+    )
+
+    resp = orch.handle_turn("Hello Ravo")
+    assert resp.text == "Stored reply."
+    assert orch._conversation_id is not None
+    persisted = store.get_messages(orch._conversation_id)
+    assert [m["role"] for m in persisted] == ["user", "assistant"]
+    assert persisted[1]["content"] == "Stored reply."
+
+    # Deterministic tool call should also populate tool_history
+    orch.handle_turn("remember that I like tea")
+    rows = db.conn.execute("SELECT tool_name, ok FROM tool_history").fetchall()
+    assert len(rows) == 1
+    assert rows[0]["tool_name"] == "remember_memory"
+    assert rows[0]["ok"] == 1
+    db.close()

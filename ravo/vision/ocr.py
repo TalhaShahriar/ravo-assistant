@@ -50,10 +50,21 @@ def extract_ocr_text(
 ) -> str:
     """Run local Tesseract OCR on an in-memory PIL Image."""
     try:
+        import shutil
+        from pathlib import Path
+
         import pytesseract
 
         if tesseract_cmd:
             pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+        elif shutil.which("tesseract") is None:
+            for candidate in (
+                Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+                Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+            ):
+                if candidate.exists():
+                    pytesseract.pytesseract.tesseract_cmd = str(candidate)
+                    break
         raw = str(pytesseract.image_to_string(image) or "").strip()
         return raw[:max_chars]
     except Exception as exc:

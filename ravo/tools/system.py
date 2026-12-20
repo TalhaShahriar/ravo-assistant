@@ -8,7 +8,6 @@ import platform
 import subprocess
 import sys
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -25,13 +24,15 @@ from ravo.tools.registry import (
 
 
 def _now_in_timezone(timezone: str) -> datetime:
+    if not timezone or timezone.strip().lower() == "local":
+        return datetime.now().astimezone()
     try:
         return datetime.now(ZoneInfo(timezone))
     except Exception:
         return datetime.now().astimezone()
 
 
-def register_system_tools(registry: ToolRegistry, *, timezone: str = "Asia/Dhaka") -> None:
+def register_system_tools(registry: ToolRegistry, *, timezone: str = "local") -> None:
     """Register the five initial read-only system inspection tools."""
 
     def get_current_time(_args: EmptyToolArgs) -> dict[str, Any]:
@@ -171,20 +172,6 @@ class PowerArgs(StrictToolArgs):
     action: Literal["lock", "sleep", "shutdown", "restart"]
 
 
-def _is_within_approved_roots(target: Path, roots: list[str]) -> bool:
-    if not roots:
-        return False
-    resolved = target.resolve()
-    for root in roots:
-        try:
-            root_resolved = Path(root).expanduser().resolve()
-            if resolved == root_resolved or resolved.is_relative_to(root_resolved):
-                return True
-        except Exception:
-            continue
-    return False
-
-
 def register_windows_control_tools(
     registry: ToolRegistry,
     *,
@@ -252,12 +239,12 @@ def register_windows_control_tools(
         return {"action": args.action, "sent": True}
 
     def open_approved_folder(args: FolderArgs) -> dict[str, Any]:
-        candidate = Path(args.path).expanduser()
-        resolved = candidate.resolve()
-        if not _is_within_approved_roots(resolved, roots):
-            raise PermissionError(
-                f"Folder {str(resolved)!r} is outside privacy.approved_roots."
-            )
+        from ravo.tools.files import FileIntelligenceError, resolve_approved_path
+
+        try:
+            resolved = resolve_approved_path(args.path, roots)
+        except FileIntelligenceError as exc:
+            raise PermissionError(str(exc)) from exc
         if not resolved.exists() or not resolved.is_dir():
             raise FileNotFoundError(f"Approved folder not found: {resolved}")
         os.startfile(str(resolved))

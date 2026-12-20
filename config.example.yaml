@@ -2,7 +2,7 @@ assistant:
   name: Ravo
   language: en
   response_style: concise
-  timezone: Asia/Dhaka
+  timezone: local
   address_user_as: null
   personality_traits: calm, composed, precise, subtly witty
 
@@ -45,7 +45,7 @@ tts:
 
 wake:
   enabled: false
-  phrase: Hey Ravo
+  phrase: Hey Jarvis
   model_path: null
   threshold: 0.5
   vad_threshold: 0.5

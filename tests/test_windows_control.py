@@ -65,6 +65,10 @@ def test_ten_plus_windows_commands_execute_with_mocks(tmp_path: Path) -> None:
         patch("ravo.tools.applications.AppAliasRegistry.resolve", return_value="C:\\notepad.exe"),
         patch("ravo.tools.applications.subprocess.Popen", return_value=SimpleNamespace(pid=4242)),
         patch("ravo.tools.applications.webbrowser.open", return_value=True),
+        patch(
+            "ravo.tools.applications.validate_public_http_url",
+            side_effect=lambda url, resolve_dns=True: url,
+        ),
         patch("pywinauto.Desktop") as mock_desktop,
         patch("comtypes.CoInitialize"),
         patch("comtypes.CoUninitialize"),

@@ -84,3 +84,33 @@ def test_browser_sensitive_actions_succeed_when_confirmed(tmp_path: Path) -> Non
     click_ok = executor.execute("browser_click", {"selector": "#go"})
     assert click_ok.ok is True
     fake_locator.click.assert_called_once()
+
+
+def test_browser_session_runs_all_calls_on_single_affinity_thread(tmp_path: Path) -> None:
+    import threading
+
+    thread_ids: list[int] = []
+    fake_page = MagicMock()
+    fake_page.url = "https://example.com"
+
+    def _title():
+        thread_ids.append(threading.get_ident())
+        return "Example"
+
+    fake_page.title.side_effect = _title
+    fake_page.inner_text.return_value = "hello"
+    fake_context = MagicMock()
+    fake_context.pages = [fake_page]
+    fake_context.close.side_effect = lambda: thread_ids.append(threading.get_ident())
+
+    session = BrowserSession(
+        BrowserConfig(profile_dir=str(tmp_path / "p")),
+        context=fake_context,
+        resolve_dns=False,
+    )
+    session.navigate("https://example.com")
+    session.read_current_page()
+    session.close()
+
+    assert len(thread_ids) == 3
+    assert len(set(thread_ids)) == 1

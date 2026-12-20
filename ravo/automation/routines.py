@@ -51,23 +51,25 @@ class RoutineManager:
         if not key:
             raise ValueError("Routine name cannot be empty.")
         steps_json = json.dumps([s.model_dump() for s in steps])
-        self.db.conn.execute(
-            """
-            INSERT INTO routines (name, description, steps_json)
-            VALUES (?, ?, ?)
-            ON CONFLICT(name) DO UPDATE SET
-                description = excluded.description,
-                steps_json = excluded.steps_json,
-                updated_at = datetime('now')
-            """,
-            (key, description.strip(), steps_json),
-        )
-        self.db.conn.commit()
+        with self.db.lock:
+            self.db.conn.execute(
+                """
+                INSERT INTO routines (name, description, steps_json)
+                VALUES (?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    description = excluded.description,
+                    steps_json = excluded.steps_json,
+                    updated_at = datetime('now')
+                """,
+                (key, description.strip(), steps_json),
+            )
+            self.db.conn.commit()
         return RoutineDefinition(name=key, description=description.strip(), steps=steps)
 
     def list_routines(self) -> list[RoutineDefinition]:
         """List all saved declarative routines."""
-        rows = self.db.conn.execute("SELECT * FROM routines ORDER BY name ASC").fetchall()
+        with self.db.lock:
+            rows = self.db.conn.execute("SELECT * FROM routines ORDER BY name ASC").fetchall()
         out: list[RoutineDefinition] = []
         for row in rows:
             raw_steps = json.loads(str(row["steps_json"]))
@@ -83,7 +85,8 @@ class RoutineManager:
     def get_routine(self, name: str) -> RoutineDefinition | None:
         """Fetch a single routine by name."""
         key = name.strip().lower()
-        row = self.db.conn.execute("SELECT * FROM routines WHERE name = ?", (key,)).fetchone()
+        with self.db.lock:
+            row = self.db.conn.execute("SELECT * FROM routines WHERE name = ?", (key,)).fetchone()
         if row is None:
             return None
         raw_steps = json.loads(str(row["steps_json"]))
@@ -92,6 +95,14 @@ class RoutineManager:
             description=str(row["description"]),
             steps=[RoutineStep.model_validate(s) for s in raw_steps],
         )
+
+    def delete_routine(self, name: str) -> bool:
+        """Delete a saved routine by name."""
+        key = name.strip().lower()
+        with self.db.lock:
+            cur = self.db.conn.execute("DELETE FROM routines WHERE name = ?", (key,))
+            self.db.conn.commit()
+            return int(cur.rowcount) > 0
 
     def run_routine(self, name: str, executor: ToolExecutor) -> list[ToolResult]:
         """Execute each routine step through `ToolExecutor` so permissions are enforced."""
@@ -108,12 +119,18 @@ class RunRoutineArgs(StrictToolArgs):
     name: str = Field(min_length=1, max_length=80)
 
 
+class SaveRoutineArgs(StrictToolArgs):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=240)
+    steps: list[RoutineStep] = Field(min_length=1, max_length=10)
+
+
 def register_routine_tools(
     registry: ToolRegistry,
     manager: RoutineManager,
     executor: ToolExecutor,
 ) -> None:
-    """Register `list_routines` and `run_routine` tools."""
+    """Register `list_routines`, `save_routine`, `delete_routine`, and `run_routine` tools."""
     for tool in (
         ToolDefinition(
             name="list_routines",
@@ -124,6 +141,29 @@ def register_routine_tools(
             },
             timeout_seconds=3.0,
             risk_level=RiskLevel.LOW,
+        ),
+        ToolDefinition(
+            name="save_routine",
+            description="Create or update a declarative routine (requires user confirmation).",
+            args_schema=SaveRoutineArgs,
+            handler=lambda args: manager.save_routine(
+                args.name, args.description, args.steps
+            ).model_dump(),
+            timeout_seconds=3.0,
+            risk_level=RiskLevel.MEDIUM,
+            requires_confirmation=True,
+        ),
+        ToolDefinition(
+            name="delete_routine",
+            description="Delete a saved declarative routine by name (requires confirmation).",
+            args_schema=RunRoutineArgs,
+            handler=lambda args: {
+                "name": args.name,
+                "deleted": manager.delete_routine(args.name),
+            },
+            timeout_seconds=3.0,
+            risk_level=RiskLevel.MEDIUM,
+            requires_confirmation=True,
         ),
         ToolDefinition(
             name="run_routine",

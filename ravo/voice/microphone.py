@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import queue
 import time
 from collections.abc import Callable
 from threading import Event
@@ -146,18 +147,15 @@ def record_vad_utterance(
     capture_rate = _resolve_capture_rate(selected_device, config.sample_rate)
     chunk_samples = max(512, int(round(capture_rate * 0.032)))  # 32 ms chunks
     frames: list[np.ndarray] = []
+    chunk_queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=256)
     silence_detector.reset()
 
     def _callback(indata: np.ndarray, _frames: int, _time_info: Any, _status: Any) -> None:
-        mono = indata[:, 0].copy()
-        frames.append(mono)
-        resamp = (
-            resample_audio(mono, capture_rate, config.sample_rate)
-            if capture_rate != config.sample_rate
-            else mono
-        )
-        if silence_detector.update(bool(vad.is_speech(resamp))):
-            stop_event.set()
+        # Keep PortAudio real-time callback lightweight: enqueue raw samples only.
+        try:
+            chunk_queue.put_nowait(indata[:, 0].copy())
+        except queue.Full:
+            pass
 
     start_t = time.monotonic()
     deadline = start_t + config.max_recording_seconds
@@ -171,13 +169,31 @@ def record_vad_utterance(
             callback=_callback,
         ):
             while not stop_event.is_set() and time.monotonic() < deadline:
+                try:
+                    mono = chunk_queue.get(timeout=0.05)
+                except queue.Empty:
+                    if (
+                        no_speech_timeout_s is not None
+                        and not silence_detector.speech_detected
+                        and (time.monotonic() - start_t) >= no_speech_timeout_s
+                    ):
+                        break
+                    continue
+                frames.append(mono)
+                resamp = (
+                    resample_audio(mono, capture_rate, config.sample_rate)
+                    if capture_rate != config.sample_rate
+                    else mono
+                )
+                if silence_detector.update(bool(vad.is_speech(resamp))):
+                    stop_event.set()
+                    break
                 if (
                     no_speech_timeout_s is not None
                     and not silence_detector.speech_detected
                     and (time.monotonic() - start_t) >= no_speech_timeout_s
                 ):
                     break
-                time.sleep(0.03)
     except PermissionError as exc:
         raise AudioCaptureError(f"Microphone permission denied: {exc}") from exc
     except Exception as exc:

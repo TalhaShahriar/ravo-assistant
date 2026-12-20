@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
+from threading import Event, Lock, Thread
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -44,14 +46,17 @@ def _row_to_reminder(row: Any) -> ReminderEntry:
     )
 
 
-def parse_due_to_utc(due_at_iso: str, timezone: str = "Asia/Dhaka") -> datetime:
+def parse_due_to_utc(due_at_iso: str, timezone: str = "local") -> datetime:
     """Parse an ISO datetime string into timezone-aware UTC."""
     parsed = datetime.fromisoformat(due_at_iso.strip().replace("Z", "+00:00"))
     if parsed.tzinfo is None:
-        try:
-            tz = ZoneInfo(timezone)
-        except Exception:
-            tz = UTC
+        if not timezone or timezone.strip().lower() == "local":
+            tz = datetime.now().astimezone().tzinfo or UTC
+        else:
+            try:
+                tz = ZoneInfo(timezone)
+            except Exception:
+                tz = UTC
         parsed = parsed.replace(tzinfo=tz)
     return parsed.astimezone(UTC)
 
@@ -59,7 +64,7 @@ def parse_due_to_utc(due_at_iso: str, timezone: str = "Asia/Dhaka") -> datetime:
 class ReminderScheduler:
     """Stores and checks persistent reminders in SQLite without arbitrary payloads."""
 
-    def __init__(self, db: MemoryDatabase, *, default_timezone: str = "Asia/Dhaka") -> None:
+    def __init__(self, db: MemoryDatabase, *, default_timezone: str = "local") -> None:
         self.db = db
         self.default_timezone = default_timezone
 
@@ -77,47 +82,51 @@ class ReminderScheduler:
         tz_name = timezone or self.default_timezone
         due_utc = parse_due_to_utc(due_at_iso, tz_name).isoformat()
 
-        existing = self.db.conn.execute(
-            """
-            SELECT * FROM reminders
-            WHERE message = ? AND due_at_utc = ? AND status = 'pending'
-            LIMIT 1
-            """,
-            (cleaned, due_utc),
-        ).fetchone()
-        if existing is not None:
-            return _row_to_reminder(existing)
+        with self.db.lock:
+            existing = self.db.conn.execute(
+                """
+                SELECT * FROM reminders
+                WHERE message = ? AND due_at_utc = ? AND status = 'pending'
+                LIMIT 1
+                """,
+                (cleaned, due_utc),
+            ).fetchone()
+            if existing is not None:
+                return _row_to_reminder(existing)
 
-        cur = self.db.conn.execute(
-            "INSERT INTO reminders (message, due_at_utc, timezone) VALUES (?, ?, ?)",
-            (cleaned, due_utc, tz_name),
-        )
-        self.db.conn.commit()
-        row = self.db.conn.execute(
-            "SELECT * FROM reminders WHERE id = ?", (cur.lastrowid,)
-        ).fetchone()
-        return _row_to_reminder(row)
+            cur = self.db.conn.execute(
+                "INSERT INTO reminders (message, due_at_utc, timezone) VALUES (?, ?, ?)",
+                (cleaned, due_utc, tz_name),
+            )
+            self.db.conn.commit()
+            row = self.db.conn.execute(
+                "SELECT * FROM reminders WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return _row_to_reminder(row)
 
     def list_reminders(self, *, include_completed: bool = False) -> list[ReminderEntry]:
         """Return pending reminders (or all reminders if `include_completed=True`)."""
-        if include_completed:
-            rows = self.db.conn.execute(
-                "SELECT * FROM reminders ORDER BY due_at_utc ASC, id ASC"
-            ).fetchall()
-        else:
-            rows = self.db.conn.execute(
-                "SELECT * FROM reminders WHERE status = 'pending' ORDER BY due_at_utc ASC, id ASC"
-            ).fetchall()
-        return [_row_to_reminder(r) for r in rows]
+        with self.db.lock:
+            if include_completed:
+                rows = self.db.conn.execute(
+                    "SELECT * FROM reminders ORDER BY due_at_utc ASC, id ASC"
+                ).fetchall()
+            else:
+                rows = self.db.conn.execute(
+                    "SELECT * FROM reminders WHERE status = 'pending' "
+                    "ORDER BY due_at_utc ASC, id ASC"
+                ).fetchall()
+            return [_row_to_reminder(r) for r in rows]
 
     def cancel_reminder(self, reminder_id: int) -> bool:
         """Cancel a pending reminder by ID."""
-        cur = self.db.conn.execute(
-            "UPDATE reminders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
-            (reminder_id,),
-        )
-        self.db.conn.commit()
-        return int(cur.rowcount) > 0
+        with self.db.lock:
+            cur = self.db.conn.execute(
+                "UPDATE reminders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+                (reminder_id,),
+            )
+            self.db.conn.commit()
+            return int(cur.rowcount) > 0
 
     def check_due(
         self,
@@ -127,33 +136,100 @@ class ReminderScheduler:
     ) -> list[ReminderEntry]:
         """Atomically trigger due/missed pending reminders and mark them triggered."""
         now = (now_utc or datetime.now(UTC)).astimezone(UTC)
-        pending = self.db.conn.execute(
-            "SELECT * FROM reminders WHERE status = 'pending' ORDER BY due_at_utc ASC, id ASC"
-        ).fetchall()
-
         triggered: list[ReminderEntry] = []
         now_iso = now.isoformat()
-        for row in pending:
-            due = datetime.fromisoformat(str(row["due_at_utc"]))
-            if due <= now:
-                is_missed = (now - due).total_seconds() > missed_grace_seconds
-                self.db.conn.execute(
-                    """
-                    UPDATE reminders
-                    SET status = 'triggered', missed = ?, triggered_at = ?
-                    WHERE id = ? AND status = 'pending'
-                    """,
-                    (1 if is_missed else 0, now_iso, row["id"]),
-                )
-                updated = self.db.conn.execute(
-                    "SELECT * FROM reminders WHERE id = ?", (row["id"],)
-                ).fetchone()
-                if updated is not None:
-                    triggered.append(_row_to_reminder(updated))
+        with self.db.lock:
+            pending = self.db.conn.execute(
+                "SELECT * FROM reminders WHERE status = 'pending' ORDER BY due_at_utc ASC, id ASC"
+            ).fetchall()
 
-        if triggered:
-            self.db.conn.commit()
+            for row in pending:
+                due = datetime.fromisoformat(str(row["due_at_utc"]))
+                if due <= now:
+                    is_missed = (now - due).total_seconds() > missed_grace_seconds
+                    self.db.conn.execute(
+                        """
+                        UPDATE reminders
+                        SET status = 'triggered', missed = ?, triggered_at = ?
+                        WHERE id = ? AND status = 'pending'
+                        """,
+                        (1 if is_missed else 0, now_iso, row["id"]),
+                    )
+                    updated = self.db.conn.execute(
+                        "SELECT * FROM reminders WHERE id = ?", (row["id"],)
+                    ).fetchone()
+                    if updated is not None:
+                        triggered.append(_row_to_reminder(updated))
+
+            if triggered:
+                self.db.conn.commit()
         return triggered
+
+
+class ReminderMonitor:
+    """Lightweight daemon thread that periodically polls ``ReminderScheduler.check_due``."""
+
+    def __init__(
+        self,
+        scheduler: ReminderScheduler,
+        *,
+        on_due: Callable[[list[ReminderEntry]], None],
+        interval_seconds: float = 15.0,
+        missed_grace_seconds: float = 60.0,
+    ) -> None:
+        if interval_seconds <= 0:
+            raise ValueError("interval_seconds must be positive")
+        self.scheduler = scheduler
+        self._on_due = on_due
+        self.interval_seconds = interval_seconds
+        self.missed_grace_seconds = missed_grace_seconds
+        self._stop_event = Event()
+        self._lock = Lock()
+        self._thread: Thread | None = None
+
+    @property
+    def is_running(self) -> bool:
+        """True if the background reminder polling thread is active."""
+        return self._thread is not None and self._thread.is_alive()
+
+    def check_once(self, *, now_utc: datetime | None = None) -> list[ReminderEntry]:
+        """Run one thread-safe due/missed check and invoke ``on_due`` if any fire."""
+        with self._lock:
+            due = self.scheduler.check_due(
+                now_utc=now_utc,
+                missed_grace_seconds=self.missed_grace_seconds,
+            )
+        if due:
+            self._on_due(due)
+        return due
+
+    def start(self) -> None:
+        """Start the background daemon polling thread (idempotent)."""
+        if self.is_running:
+            return
+        self._stop_event.clear()
+        self._thread = Thread(target=self._run, name="ravo-reminder-monitor", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        """Stop the background polling thread cleanly."""
+        self._stop_event.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+        self._thread = None
+
+    def _run(self) -> None:
+        # Check immediately on startup so missed reminders surface without waiting a full interval.
+        try:
+            self.check_once()
+        except Exception:
+            pass
+        while not self._stop_event.wait(timeout=self.interval_seconds):
+            try:
+                self.check_once()
+            except Exception:
+                continue
 
 
 class AddReminderArgs(StrictToolArgs):

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from threading import RLock
+
+from ravo.core.paths import get_db_path
 
 SCHEMA_VERSION = 2
 
@@ -110,14 +113,16 @@ CREATE TABLE IF NOT EXISTS routines (
 class MemoryDatabase:
     """Manages local SQLite connection and schema migrations."""
 
-    def __init__(self, db_path: Path = Path("data/ravo.db")) -> None:
-        self.db_path = db_path
-        if str(db_path) != ":memory:":
-            db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    def __init__(self, db_path: Path | None = None) -> None:
+        resolved = get_db_path() if db_path is None else db_path
+        self.db_path = resolved
+        self.lock = RLock()
+        if str(resolved) != ":memory:":
+            resolved.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(resolved), timeout=5.0, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON;")
-        if str(db_path) != ":memory:":
+        if str(resolved) != ":memory:":
             self.conn.execute("PRAGMA journal_mode = WAL;")
         self._migrate()
 
@@ -148,6 +153,16 @@ class MemoryDatabase:
         ).fetchone()
         return int(row["v"]) if row is not None else 0
 
+    def record_tool_history(self, tool_name: str, ok: bool, duration_s: float) -> None:
+        """Record a compact, non-sensitive tool execution summary in SQLite."""
+        with self.lock:
+            self.conn.execute(
+                "INSERT INTO tool_history (tool_name, ok, duration_s) VALUES (?, ?, ?)",
+                (tool_name, 1 if ok else 0, round(float(duration_s), 4)),
+            )
+            self.conn.commit()
+
     def close(self) -> None:
         """Close the underlying SQLite connection."""
-        self.conn.close()
+        with self.lock:
+            self.conn.close()

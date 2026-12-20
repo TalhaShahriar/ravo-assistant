@@ -157,3 +157,33 @@ def test_wake_loop_half_duplex_and_follow_up() -> None:
     assert speaking_states_during_tts == [True]
     assert det.speaking is False
     assert "The current time is" in buf.getvalue()
+
+
+def test_wake_loop_exits_cleanly_on_wake_word_error() -> None:
+    from ravo.voice.wake_word import WakeWordError
+
+    cfg = RavoConfig()
+    orchestrator = MagicMock()
+    stt = MagicMock()
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=False, no_color=True)
+    calls = 0
+
+    def _boom(_det, _ev):
+        nonlocal calls
+        calls += 1
+        raise WakeWordError("model missing")
+
+    code = run_wake_loop(
+        cfg,
+        orchestrator,
+        stt,
+        detector=WakeWordDetector(cfg.wake, model=MagicMock()),
+        vad=SileroVAD(model=MagicMock()),
+        console=console,
+        max_cycles=5,
+        listen_wake_fn=_boom,
+    )
+    assert code == 1
+    assert calls == 1
+    assert "Wake error (stopping)" in buf.getvalue()

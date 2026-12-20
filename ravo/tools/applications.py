@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import shutil
 import subprocess
 import webbrowser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from pydantic import Field
 
@@ -21,6 +19,7 @@ from ravo.tools.registry import (
     ToolDefinition,
     ToolRegistry,
 )
+from ravo.tools.web import validate_public_http_url
 
 _SHELL_META_CHARS = set("&|;<>`$\n\r")
 
@@ -110,20 +109,11 @@ class AppAliasRegistry:
 
 
 def _validate_public_url(raw_url: str) -> str:
-    parsed = urlparse(raw_url.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError("Only http:// and https:// URLs with a valid host are allowed.")
-    host = (parsed.hostname or "").lower()
-    if host in ("localhost", "127.0.0.1", "::1"):
-        raise ValueError("Local/private hosts are blocked for open_website.")
+    """Reuse central SSRF-protected URL validator (includes DNS checks)."""
     try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local:
-            raise ValueError("Private/local IP addresses are blocked for open_website.")
-    except ValueError as exc:
-        if "blocked" in str(exc):
-            raise
-    return raw_url.strip()
+        return validate_public_http_url(raw_url, resolve_dns=True)
+    except Exception as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def _find_matching_window(title_query: str) -> Any:

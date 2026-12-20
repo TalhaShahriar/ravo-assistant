@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import Field
 
 from ravo.core.config import BrowserConfig
+from ravo.core.paths import resolve_runtime_path
 from ravo.tools.registry import (
     EmptyToolArgs,
     RiskLevel,
@@ -17,13 +21,16 @@ from ravo.tools.registry import (
 )
 from ravo.tools.web import validate_public_http_url
 
+_log = logging.getLogger(__name__)
+_T = TypeVar("_T")
+
 
 class BrowserError(RuntimeError):
     """Raised when dedicated browser navigation or interaction fails."""
 
 
 class BrowserSession:
-    """Manages a dedicated Playwright Chromium persistent context."""
+    """Manages a dedicated Playwright Chromium persistent context on a single affinity thread."""
 
     def __init__(
         self,
@@ -37,11 +44,18 @@ class BrowserSession:
         self._context: Any | None = context
         self._page: Any | None = None
         self._resolve_dns = resolve_dns
+        self._worker: ThreadPoolExecutor | None = None
+
+    def _run_on_worker(self, fn: Callable[[], _T]) -> _T:
+        """Serialize all Playwright sync_api calls onto one dedicated thread."""
+        if self._worker is None:
+            self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ravo-browser")
+        return self._worker.submit(fn).result()
 
     @property
     def profile_path(self) -> Path:
         """Resolved dedicated browser profile directory."""
-        return Path(self.config.profile_dir).expanduser().resolve()
+        return resolve_runtime_path(self.config.profile_dir).resolve()
 
     def _ensure_page(self) -> Any:
         if self._page is not None:
@@ -67,80 +81,110 @@ class BrowserSession:
     def navigate(self, url: str) -> dict[str, Any]:
         """Validate target URL, navigate in dedicated profile, and verify result."""
         validated_url = validate_public_http_url(url, resolve_dns=self._resolve_dns)
-        page = self._ensure_page()
-        page.goto(validated_url, wait_until="domcontentloaded", timeout=self.config.timeout_ms)
-        final_url = str(getattr(page, "url", validated_url))
-        # Re-validate final URL after any browser-side redirects.
-        validate_public_http_url(final_url, resolve_dns=self._resolve_dns)
-        title = str(page.title() or "").strip()
-        text = self._extract_bounded_text(page)
-        return {
-            "url": final_url,
-            "title": title,
-            "profile_dir": str(self.profile_path),
-            "untrusted_external_content": True,
-            "content": text,
-        }
+
+        def _op() -> dict[str, Any]:
+            page = self._ensure_page()
+            page.goto(validated_url, wait_until="domcontentloaded", timeout=self.config.timeout_ms)
+            final_url = str(getattr(page, "url", validated_url))
+            # Re-validate final URL after any browser-side redirects.
+            validate_public_http_url(final_url, resolve_dns=self._resolve_dns)
+            title = str(page.title() or "").strip()
+            text = self._extract_bounded_text(page)
+            return {
+                "url": final_url,
+                "title": title,
+                "profile_dir": str(self.profile_path),
+                "untrusted_external_content": True,
+                "content": text,
+            }
+
+        return self._run_on_worker(_op)
 
     def read_current_page(self) -> dict[str, Any]:
         """Return verified URL, title, and bounded text of the active page."""
-        page = self._ensure_page()
-        current_url = str(getattr(page, "url", "about:blank"))
-        title = str(page.title() or "").strip()
-        text = self._extract_bounded_text(page)
-        return {
-            "url": current_url,
-            "title": title,
-            "untrusted_external_content": True,
-            "content": text,
-        }
+
+        def _op() -> dict[str, Any]:
+            page = self._ensure_page()
+            current_url = str(getattr(page, "url", "about:blank"))
+            title = str(page.title() or "").strip()
+            text = self._extract_bounded_text(page)
+            return {
+                "url": current_url,
+                "title": title,
+                "untrusted_external_content": True,
+                "content": text,
+            }
+
+        return self._run_on_worker(_op)
 
     def click(self, selector: str) -> dict[str, Any]:
         """Click an element matching `selector` on the active page."""
-        page = self._ensure_page()
-        locator = page.locator(selector).first
-        locator.wait_for(state="visible", timeout=self.config.timeout_ms)
-        locator.click(timeout=self.config.timeout_ms)
-        return {
-            "clicked": selector,
-            "url": str(getattr(page, "url", "")),
-            "title": str(page.title() or "").strip(),
-        }
+
+        def _op() -> dict[str, Any]:
+            page = self._ensure_page()
+            locator = page.locator(selector).first
+            locator.wait_for(state="visible", timeout=self.config.timeout_ms)
+            locator.click(timeout=self.config.timeout_ms)
+            return {
+                "clicked": selector,
+                "url": str(getattr(page, "url", "")),
+                "title": str(page.title() or "").strip(),
+            }
+
+        return self._run_on_worker(_op)
 
     def fill(self, selector: str, value: str) -> dict[str, Any]:
         """Fill an input element matching `selector` (confirmation-gated)."""
-        page = self._ensure_page()
-        locator = page.locator(selector).first
-        locator.wait_for(state="visible", timeout=self.config.timeout_ms)
-        locator.fill(value, timeout=self.config.timeout_ms)
-        return {
-            "filled": selector,
-            "length": len(value),
-            "url": str(getattr(page, "url", "")),
-        }
+
+        def _op() -> dict[str, Any]:
+            page = self._ensure_page()
+            locator = page.locator(selector).first
+            locator.wait_for(state="visible", timeout=self.config.timeout_ms)
+            locator.fill(value, timeout=self.config.timeout_ms)
+            return {
+                "filled": selector,
+                "length": len(value),
+                "url": str(getattr(page, "url", "")),
+            }
+
+        return self._run_on_worker(_op)
 
     def _extract_bounded_text(self, page: Any) -> str:
         try:
             body_text = str(page.inner_text("body") or "")
-        except Exception:
+        except Exception as exc:
+            _log.debug("Failed to extract browser body text: %s", exc)
             body_text = ""
         return body_text.strip()[: self.config.max_page_chars]
 
     def close(self) -> None:
-        """Close the dedicated browser context and Playwright runtime."""
-        if self._context is not None:
+        """Close the dedicated browser context and Playwright runtime on its owner thread."""
+
+        def _close_op() -> None:
+            if self._context is not None:
+                try:
+                    self._context.close()
+                except Exception as exc:
+                    _log.debug("Ignoring error while closing browser context: %s", exc)
+                self._context = None
+                self._page = None
+            if self._playwright is not None:
+                try:
+                    self._playwright.stop()
+                except Exception as exc:
+                    _log.debug("Ignoring error while stopping Playwright: %s", exc)
+                self._playwright = None
+
+        if self._worker is not None:
             try:
-                self._context.close()
-            except Exception:
-                pass
-            self._context = None
-            self._page = None
-        if self._playwright is not None:
-            try:
-                self._playwright.stop()
-            except Exception:
-                pass
-            self._playwright = None
+                self._worker.submit(_close_op).result(timeout=5.0)
+            except Exception as exc:
+                _log.debug("Browser shutdown error: %s", exc)
+            finally:
+                self._worker.shutdown(wait=False)
+                self._worker = None
+        else:
+            _close_op()
 
 
 class NavigateArgs(StrictToolArgs):

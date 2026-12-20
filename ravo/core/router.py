@@ -11,11 +11,16 @@ from pydantic import BaseModel
 from ravo.tools.executor import ToolExecutor
 from ravo.tools.registry import ToolResult
 
+_QUESTION_PREFIX_RE = re.compile(
+    r"^(?:how\s+(?:do|to|can|does|should)|why|can you explain|explain|teach me|what is a)\b"
+)
+
 _TIME_RE = re.compile(
-    r"\b(what(?:'s| is)?(?: the)?(?: current)? time|current time|time now|tell me the time)\b"
+    r"^(?:what(?:'s| is)?(?: the)?(?: current)? time|what time is it|"
+    r"current time|time now|tell me the time)\W*$"
 )
 _DATE_RE = re.compile(
-    r"\b(what(?:'s| is)?(?: the| today'?s)? date|current date|today'?s date|what day is it)\b"
+    r"^(?:what(?:'s| is)?(?: the| today'?s)? date|current date|today'?s date|what day is it)\W*$"
 )
 _CPU_RE = re.compile(r"\b(cpu usage|cpu load|processor usage|how much cpu)\b")
 _MEM_RE = re.compile(r"\b(memory usage|ram usage|free ram|available memory|how much ram)\b")
@@ -27,29 +32,10 @@ _BATTERY_RE = re.compile(r"\b(battery status|battery level|battery percentage|ho
 _DISK_RE = re.compile(r"\b(disk usage|disk space|storage space|free space)\b")
 _LIST_WIN_RE = re.compile(r"\b(list windows|open windows|show windows)\b")
 _OPEN_APP_RE = re.compile(r"^(?:open|launch|start)\s+([a-z0-9 ._+-]{2,50})$")
-_VOLUME_RE = re.compile(r"\b(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:%|percent)?\b")
-_MUTE_RE = re.compile(r"\b(mute|unmute)(?:\s+(?:audio|sound|volume))?\b")
-_MEDIA_PAUSE_RE = re.compile(r"\b(pause|stop)\s+(?:music|media|playback|song|video)\b")
-_MEDIA_PLAY_RE = re.compile(r"\b(play|resume)\s+(?:music|media|playback|song)\b")
-_MEDIA_NEXT_RE = re.compile(r"\b(?:next|skip)\s+(?:track|song|music)\b")
-_MEDIA_PREV_RE = re.compile(r"\b(?:previous|prev|back)\s+(?:track|song|music)\b")
-_POWER_RE = re.compile(
-    r"\b(lock screen|lock computer|sleep computer|shutdown computer|restart computer)\b"
+_VOLUME_RE = re.compile(
+    r"^(?:please\s+)?(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:%|percent)?\W*$"
 )
-_REMEMBER_RE = re.compile(r"^remember(?:\s+that)?\s+(.+)$", re.IGNORECASE)
-_RECALL_RE = re.compile(
-    r"^(?:what do you remember(?: about)?|recall(?: memory)?(?: about)?)\s*(.*)$"
-)
-_FORGET_RE = re.compile(r"^forget(?:\s+about)?\s+(.+)$")
-_WEB_SEARCH_RE = re.compile(
-    r"^(?:search(?: the)? web(?: for)?|web search(?: for)?|look up)\s+(.+)$"
-)
-_BATTERY_RE = re.compile(r"\b(battery status|battery level|battery percentage|how much battery)\b")
-_DISK_RE = re.compile(r"\b(disk usage|disk space|storage space|free space)\b")
-_LIST_WIN_RE = re.compile(r"\b(list windows|open windows|show windows)\b")
-_OPEN_APP_RE = re.compile(r"^(?:open|launch|start)\s+([a-z0-9 ._+-]{2,50})$")
-_VOLUME_RE = re.compile(r"\b(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:%|percent)?\b")
-_MUTE_RE = re.compile(r"\b(mute|unmute)(?:\s+(?:audio|sound|volume))?\b")
+_MUTE_RE = re.compile(r"^(?:please\s+)?(mute|unmute)(?:\s+(?:audio|sound|volume))?\W*$")
 _MEDIA_PAUSE_RE = re.compile(r"\b(pause|stop)\s+(?:music|media|playback|song|video)\b")
 _MEDIA_PLAY_RE = re.compile(r"\b(play|resume)\s+(?:music|media|playback|song)\b")
 _MEDIA_NEXT_RE = re.compile(r"\b(?:next|skip)\s+(?:track|song|music)\b")
@@ -86,6 +72,8 @@ class IntentRouter:
         """Return `(tool_name, args)` for deterministic commands, or None for LLM."""
         lower = user_text.strip().lower()
         if not lower or len(lower) > 120:
+            return None
+        if _QUESTION_PREFIX_RE.match(lower):
             return None
 
         if _TIME_RE.search(lower):
@@ -158,11 +146,6 @@ class IntentRouter:
             return ("open_application", {"app_name": app_name})
 
         return None
-
-    def match_tool(self, user_text: str) -> str | None:
-        """Return only the matched deterministic tool name, or None."""
-        found = self.match(user_text)
-        return found[0] if found is not None else None
 
     def try_handle(
         self,

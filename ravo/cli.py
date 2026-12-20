@@ -14,7 +14,7 @@ from rich.table import Table
 
 from ravo import __version__
 from ravo.automation.routines import RoutineManager, register_routine_tools
-from ravo.automation.scheduler import ReminderScheduler, register_scheduler_tools
+from ravo.automation.scheduler import ReminderMonitor, ReminderScheduler, register_scheduler_tools
 from ravo.brain.conversation import ConversationHistory
 from ravo.brain.ollama_client import LLMError, OllamaProvider
 from ravo.brain.prompts import build_system_prompt
@@ -32,6 +32,7 @@ from ravo.core.router import IntentRouter
 from ravo.core.state import StateMachine
 from ravo.memory.database import MemoryDatabase
 from ravo.memory.retrieval import MemoryManager, register_memory_tools
+from ravo.memory.summaries import ConversationStore, PreferenceStore, ProjectStore
 from ravo.security.audit import AuditLogger
 from ravo.security.permissions import PermissionManager
 from ravo.tools.applications import register_application_tools
@@ -286,6 +287,7 @@ def run_chat_loop(
     stt: STTProvider | None = None,
     tts: SpeechSynthesizer | None = None,
     executor: ToolExecutor | None = None,
+    db: MemoryDatabase | None = None,
     device_index: int | None = None,
     console: Console | None = None,
     input_fn: Callable[[str], str] = input,
@@ -294,13 +296,24 @@ def run_chat_loop(
     """Run an interactive multi-turn CLI text or push-to-talk voice chat session."""
     out = console or Console()
     active_model = initial_model or config.llm.model
+    prefs = PreferenceStore(db).get_all() if db is not None else None
+    project_ctx = ProjectStore(db).get_context(config.assistant.name) if db is not None else ""
+    conv_store = ConversationStore(db) if db is not None else None
     history = ConversationHistory(
-        build_system_prompt(config.assistant),
+        build_system_prompt(config.assistant, preferences=prefs, project_context=project_ctx),
         max_turns=config.llm.max_history_turns,
     )
     router = IntentRouter(executor) if executor is not None else None
     orchestrator = (
-        AssistantOrchestrator(config, provider, executor, router=router)
+        AssistantOrchestrator(
+            config,
+            provider,
+            executor,
+            router=router,
+            preferences=prefs,
+            project_context=project_ctx,
+            conversation_store=conv_store,
+        )
         if executor is not None and hasattr(provider, "chat_with_tools")
         else None
     )
@@ -399,24 +412,6 @@ def run_chat_loop(
             continue
 
         cancel_event = Event()
-        if router is not None:
-            route = router.try_handle(text, cancel_event=cancel_event)
-            if route.matched:
-                out.print(f"[dim]\\[tool: {route.tool_name}][/dim]")
-                out.print(f"[bold cyan]{config.assistant.name}>[/bold cyan] {route.response}")
-                history.add_user(text)
-                history.add_assistant(route.response)
-                if orchestrator is not None:
-                    orchestrator.history.add_user(text)
-                    orchestrator.history.add_assistant(route.response)
-                if tts is not None and route.response:
-                    try:
-                        tts.speak(route.response, wait=True)
-                    except KeyboardInterrupt:
-                        tts.stop()
-                        out.print("[yellow]\\[speech stopped][/yellow]")
-                continue
-
         if orchestrator is not None:
             model_arg = None if active_model == config.llm.model else active_model
             try:
@@ -442,6 +437,21 @@ def run_chat_loop(
                     tts.stop()
                     out.print("[yellow]\\[speech stopped][/yellow]")
             continue
+
+        if router is not None:
+            route = router.try_handle(text, cancel_event=cancel_event)
+            if route.matched:
+                out.print(f"[dim]\\[tool: {route.tool_name}][/dim]")
+                out.print(f"[bold cyan]{config.assistant.name}>[/bold cyan] {route.response}")
+                history.add_user(text)
+                history.add_assistant(route.response)
+                if tts is not None and route.response:
+                    try:
+                        tts.speak(route.response, wait=True)
+                    except KeyboardInterrupt:
+                        tts.stop()
+                        out.print("[yellow]\\[speech stopped][/yellow]")
+                continue
 
         history.add_user(text)
         reply_parts: list[str] = []
@@ -752,6 +762,7 @@ def run_wake_loop(
 
     cycles = 0
     in_follow_up = False
+    consecutive_errors = 0
     while not stop_all.is_set():
         if max_cycles is not None and cycles >= max_cycles:
             break
@@ -791,6 +802,7 @@ def run_wake_loop(
                 sm.transition(AssistantState.IDLE)
                 continue
 
+            consecutive_errors = 0
             out.print(f"[bold cyan]You (voice)>[/bold cyan] {stt_res.text}")
             sm.transition(AssistantState.THINKING)
             resp = orchestrator.handle_turn(stt_res.text)
@@ -816,11 +828,21 @@ def run_wake_loop(
                 tts.stop()
             out.print("\n[dim]Wake loop stopped.[/dim]")
             return 0
-        except (AudioCaptureError, STTError, WakeWordError) as exc:
+        except WakeWordError as exc:
             sm.transition(AssistantState.ERROR)
-            out.print(f"[red]Wake/voice error:[/red] {exc}")
+            out.print(f"[red]Wake error (stopping):[/red] {exc}")
+            sm.transition(AssistantState.IDLE)
+            return 1
+        except (AudioCaptureError, STTError) as exc:
+            consecutive_errors += 1
+            sm.transition(AssistantState.ERROR)
+            out.print(f"[red]Wake/voice error ({consecutive_errors}/3):[/red] {exc}")
             sm.transition(AssistantState.IDLE)
             in_follow_up = False
+            if consecutive_errors >= 3:
+                out.print("[red]Too many consecutive voice errors; stopping wake loop.[/red]")
+                return 1
+            time.sleep(0.5)
     return 0
 
 
@@ -828,6 +850,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the Ravo CLI and return a process exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command is None:
+        from ravo.core.paths import is_frozen
+
+        if is_frozen():
+            args.command = "gui"
+            args.config = None
+        else:
+            parser.print_help()
+            return 0
 
     if args.command == "health":
         config = load_config(args.config)
@@ -859,15 +891,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         register_windows_control_tools(registry, approved_roots=config.privacy.approved_roots)
         register_memory_tools(registry, memory_mgr)
         register_web_tools(registry)
-        register_file_tools(registry, approved_roots=config.privacy.approved_roots)
-        register_vision_tools(
-            registry,
-            ScreenAnalyzer(
-                config.vision,
-                config.llm,
-                indicator_fn=lambda msg: print(f"\n{msg}"),
-            ),
-        )
         register_browser_tools(registry, browser_session)
         register_file_tools(registry, approved_roots=config.privacy.approved_roots)
         register_vision_tools(
@@ -884,8 +907,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             registry,
             permissions=PermissionManager(confirm_fn=_cli_confirm_tool),
             audit=AuditLogger(),
+            history_recorder=db.record_tool_history,
         )
         register_routine_tools(registry, RoutineManager(db), executor)
+        chat_console = Console()
+        monitor = ReminderMonitor(
+            scheduler,
+            on_due=lambda due: [
+                chat_console.print(
+                    f"\n[bold yellow]\\[Reminder{' (missed)' if r.missed else ''}]:[/bold yellow] "
+                    f"{r.message}"
+                )
+                for r in due
+            ],
+        )
+        monitor.start()
         stt: STTProvider | None = None
         tts: SpeechSynthesizer | None = None
         if args.voice:
@@ -904,12 +940,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 stt=stt,
                 tts=tts,
                 executor=executor,
+                db=db,
                 device_index=args.device,
+                console=chat_console,
             )
         finally:
+            monitor.stop()
             if tts is not None:
                 tts.close()
             browser_session.close()
+            executor.close()
             db.close()
 
     if args.command == "devices":
@@ -954,15 +994,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         register_windows_control_tools(registry, approved_roots=config.privacy.approved_roots)
         register_memory_tools(registry, memory_mgr)
         register_web_tools(registry)
-        register_file_tools(registry, approved_roots=config.privacy.approved_roots)
-        register_vision_tools(
-            registry,
-            ScreenAnalyzer(
-                config.vision,
-                config.llm,
-                indicator_fn=lambda msg: print(f"\n{msg}"),
-            ),
-        )
         register_browser_tools(registry, browser_session)
         register_file_tools(registry, approved_roots=config.privacy.approved_roots)
         register_vision_tools(
@@ -979,9 +1010,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             registry,
             permissions=PermissionManager(confirm_fn=_cli_confirm_tool),
             audit=AuditLogger(),
+            history_recorder=db.record_tool_history,
         )
         register_routine_tools(registry, RoutineManager(db), executor)
-        orchestrator = AssistantOrchestrator(config, provider, executor)
+        wake_console = Console()
+        monitor = ReminderMonitor(
+            scheduler,
+            on_due=lambda due: [
+                wake_console.print(
+                    f"\n[bold yellow]\\[Reminder{' (missed)' if r.missed else ''}]:[/bold yellow] "
+                    f"{r.message}"
+                )
+                for r in due
+            ],
+        )
+        monitor.start()
+        orchestrator = AssistantOrchestrator(
+            config,
+            provider,
+            executor,
+            preferences=PreferenceStore(db).get_all(),
+            project_context=ProjectStore(db).get_context(config.assistant.name),
+            conversation_store=ConversationStore(db),
+        )
         stt = FasterWhisperSTT(config.stt)
         tts = None if args.no_speak else SpeechSynthesizer(config.tts)
         try:
@@ -991,11 +1042,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 stt,
                 tts=tts,
                 device_index=args.device,
+                console=wake_console,
             )
         finally:
+            monitor.stop()
             if tts is not None:
                 tts.close()
             browser_session.close()
+            executor.close()
             db.close()
 
     if args.command == "memory":
@@ -1038,23 +1092,97 @@ def main(argv: Sequence[str] | None = None) -> int:
         register_web_tools(registry)
         register_browser_tools(registry, browser_session)
         register_file_tools(registry, approved_roots=config.privacy.approved_roots)
+        register_vision_tools(registry, ScreenAnalyzer(config.vision, config.llm))
+        scheduler = ReminderScheduler(db, default_timezone=config.assistant.timezone)
+        register_scheduler_tools(registry, scheduler)
+        permissions = PermissionManager(confirm_fn=None)
         executor = ToolExecutor(
             registry,
-            permissions=PermissionManager(confirm_fn=_cli_confirm_tool),
+            permissions=permissions,
             audit=AuditLogger(),
+            history_recorder=db.record_tool_history,
         )
-        orchestrator = AssistantOrchestrator(config, provider, executor)
+        register_routine_tools(registry, RoutineManager(db), executor)
+        orchestrator = AssistantOrchestrator(
+            config,
+            provider,
+            executor,
+            preferences=PreferenceStore(db).get_all(),
+            project_context=ProjectStore(db).get_context(config.assistant.name),
+            conversation_store=ConversationStore(db),
+        )
         muted_state = {"muted": False}
+        monitor_holder: dict[str, ReminderMonitor | None] = {"monitor": None}
+        voice_holders: dict[str, object] = {"stt": None, "tts": None}
+
+        def _get_stt() -> FasterWhisperSTT:
+            if voice_holders["stt"] is None:
+                voice_holders["stt"] = FasterWhisperSTT(config.stt)
+            return voice_holders["stt"]  # type: ignore[return-value]
+
+        def _get_tts() -> SpeechSynthesizer:
+            if voice_holders["tts"] is None:
+                voice_holders["tts"] = SpeechSynthesizer(config.tts)
+            return voice_holders["tts"]  # type: ignore[return-value]
+
+        def _voice_capture(stop_ev: Event) -> str:
+            audio = record_push_to_talk(config.stt, stop_ev)
+            result = _get_stt().transcribe(audio, sample_rate=config.stt.sample_rate)
+            return "" if result.is_silence else result.text
+
+        def _speak_reply(text: str) -> None:
+            if not muted_state["muted"] and text:
+                _get_tts().speak(text, wait=True)
+
+        def _stop_speak() -> None:
+            tts_obj = voice_holders["tts"]
+            if tts_obj is not None:
+                tts_obj.stop()  # type: ignore[attr-defined]
 
         def _toggle_mute() -> bool:
             muted_state["muted"] = not muted_state["muted"]
+            if muted_state["muted"]:
+                _stop_speak()
             return muted_state["muted"]
+
+        def _on_gui_ready(confirm_fn, notify_fn) -> None:
+            permissions.set_confirm_fn(confirm_fn)
+            monitor = ReminderMonitor(
+                scheduler,
+                on_due=lambda due: [
+                    notify_fn(f"{r.message}{' (missed)' if r.missed else ''}") for r in due
+                ],
+            )
+            monitor_holder["monitor"] = monitor
+            monitor.start()
+
+        def _on_gui_close() -> None:
+            mon = monitor_holder["monitor"]
+            if mon is not None:
+                mon.stop()
+            tts_obj = voice_holders["tts"]
+            if tts_obj is not None:
+                tts_obj.close()  # type: ignore[attr-defined]
+            browser_session.close()
+            executor.close()
+            db.close()
+
+        engine_label = config.llm.model.replace(":", " ").title()
+        voice_label = "Kokoro" if "kokoro" in config.tts.provider.lower() else config.tts.provider
+        mode_label = "Offline" if not config.privacy.cloud_fallback else "Hybrid"
 
         return launch_desktop_ui(
             assistant_name=config.assistant.name,
+            engine_label=engine_label,
+            voice_label=voice_label,
+            mode_label=mode_label,
             on_send_message=lambda msg: orchestrator.handle_turn(msg).text,
             on_toggle_mute=_toggle_mute,
-            on_close=lambda: (browser_session.close(), db.close()),
+            on_voice_capture=_voice_capture,
+            on_speak=_speak_reply,
+            on_stop_speak=_stop_speak,
+            on_ready=_on_gui_ready,
+            on_close=_on_gui_close,
         )
 
     parser.print_help()

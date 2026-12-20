@@ -23,7 +23,7 @@ def test_default_config_values() -> None:
     assert cfg.tts.voice == "bm_george"
     assert cfg.tts.fallback == "sapi"
     assert cfg.wake.enabled is False
-    assert cfg.wake.phrase == "Hey Ravo"
+    assert cfg.wake.phrase == "Hey Jarvis"
     assert cfg.wake.silence_ms == 800
     assert cfg.privacy.cloud_fallback is False
 

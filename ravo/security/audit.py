@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ravo.core.paths import get_audit_log_path
+
 _SENSITIVE_KEY_PARTS = ("password", "secret", "token", "key", "auth", "cookie", "credential")
 
 
@@ -27,8 +29,8 @@ def redact_args(args: dict[str, Any]) -> dict[str, Any]:
 class AuditLogger:
     """Appends redacted JSONL audit records to a local log file."""
 
-    def __init__(self, log_path: Path = Path("logs/audit.jsonl")) -> None:
-        self.log_path = log_path
+    def __init__(self, log_path: Path | None = None) -> None:
+        self.log_path = get_audit_log_path() if log_path is None else log_path
 
     def record(
         self,

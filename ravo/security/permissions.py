@@ -32,6 +32,10 @@ class PermissionManager:
         self._allow_medium_auto = allow_medium_auto
         self._confirm_fn = confirm_fn
 
+    def set_confirm_fn(self, confirm_fn: ConfirmationCallback | None) -> None:
+        """Update the confirmation callback (e.g. attach a GUI dialog after window creation)."""
+        self._confirm_fn = confirm_fn
+
     def authorize(
         self,
         tool: ToolDefinition,

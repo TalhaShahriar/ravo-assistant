@@ -55,7 +55,7 @@ Use one central orchestrator, typed service interfaces, bounded queues, cancella
 
 | Component | Default | Alternative / notes |
 |---|---|---|
-| LLM | Ollama qwen3:4b | qwen3:1.7b fallback; benchmark both |
+| LLM | Ollama qwen3:1.7b | qwen3:4b fallback; benchmarked in PERFORMANCE.md |
 | STT | faster-whisper base, CPU INT8 | base.en for English-only; small if measured feasible |
 | Audio | sounddevice, NumPy | Resample if device cannot capture 16 kHz |
 | TTS | Kokoro-ONNX | Windows SAPI via pyttsx3; Piper optional |
@@ -68,7 +68,7 @@ Use one central orchestrator, typed service interfaces, bounded queues, cancella
 | Browser | Playwright Chromium | Dedicated profile |
 | Documents | pypdf, python-docx, openpyxl | Bounded text extraction |
 | Screen | UI Automation, MSS, Tesseract | Optional small Ollama vision model on demand |
-| Scheduler | APScheduler + SQLite | Pin compatible version; persist declarative jobs |
+| Scheduler | SQLite + ReminderMonitor | Built-in daemon polling thread; declarative jobs |
 | UI | PySide6 | Native tray and lightweight visualizer |
 | Extensions | MCP Python SDK | Optional post-MVP; permission-gated |
 | QA / packaging | pytest, Ruff, PyInstaller | One-folder build, external model assets |
@@ -310,13 +310,22 @@ References are starting points, not a verified dependency lockfile.
 
 ## 15. Current progress and handoff
 
-**Last updated:** 2026-12-20 — Phase 18 (`v1.0` baseline) completed and verified.
+**Last updated:** 2026-12-20 — All Critical, High, and key Medium/Low audit findings from `01_requirements_audit.md` and `02_codebase_audit.md` fixed and verified by unit tests.
 
 - Completed:
-  - **Phase 00–17:** Full modular local assistant stack, `PERFORMANCE.md`, `SECURITY.md`, and `TEST_REPORT.md`.
-  - **Phase 18:** Added one-folder PyInstaller build helper (`scripts/build_windows.py`, keeping `models/` and `data/` external) and opt-in per-user Windows login startup helper (`scripts/manage_startup.py`, `HKCU\...\Run`, no admin privileges).
-- Current phase: Phase 18 — **VERIFIED** (all roadmap phases complete).
-- Next action: Owner hardware acceptance testing, optional PyInstaller build, and final commit/push to GitHub.
+  - **Phase 00–18:** Full modular local assistant stack, `PERFORMANCE.md`, `SECURITY.md`, `TEST_REPORT.md`, PyInstaller packaging, and opt-in startup script.
+  - **Audit Remediation (`docs/audit/01_requirements_audit.md`, `docs/audit/02_codebase_audit.md`):**
+    - **Paths & Packaging:** Added `ravo/core/paths.py` (`%LOCALAPPDATA%\Ravo` when frozen, `RAVO_DATA_DIR` override); updated `load_config()` to search `get_app_home()` when frozen; added `packaging` extra (`pyinstaller>=6.10.0`).
+    - **Thread Safety & Pools:** Added `MemoryDatabase.lock = RLock()` + `timeout=5.0` across all SQLite stores/scheduler/routines; gave `BrowserSession` a single dedicated Playwright affinity thread; switched `ToolExecutor` to a bounded reusable `ThreadPoolExecutor` with `close()`; offloaded `resample_audio()` + `SileroVAD` out of the PortAudio RT callback; added per-thread COM init & engine locking in `SapiTTSProvider`.
+    - **Orchestration & Security:** Added `ReminderMonitor` background thread; wired thread-safe Qt confirmation bridge + HTML escaping + `deleteLater()` + `closeEvent` worker wait in `ravo gui`; added `save_routine`/`delete_routine` (confirmation-gated); added `fallback_model` to `chat_with_tools()`; wired `ConversationStore`/`PreferenceStore`/`ProjectStore`/`tool_history`; added `on_state` (`EXECUTING`) callback; removed duplicate routing/history in `run_chat_loop()`; tightened `IntentRouter` regexes; reused central `validate_public_http_url()` and `resolve_approved_path()`.
+    - **Voice Assets:** Downloaded Kokoro-ONNX weights to `models/kokoro/` and `openWakeWord` `hey_jarvis_v0.1.onnx` (+ feature/VAD models); fixed `run_wake_loop` error-exit behavior; aligned default wake phrase to `"Hey Jarvis"` while keeping **Ravo** identity.
+    - **Cleanup:** Replaced placeholder `ravo/core/events.py` with typed `AppEvent`; added debug/warning logging across TTS, browser, executor, and orchestrator.
+- Verification:
+  - `82 passed, 1 skipped` (`pytest -q`, offline unit suite) and `ruff check .` passed.
+  - Live Ollama test: `RAVO_RUN_LIVE_OLLAMA=1 .\.venv\Scripts\python.exe -m pytest tests/test_live_ollama.py -v` → **1 passed in 3.62s**.
+  - Live `openWakeWord` ONNX load verified (`WakeWordDetector`).
+- Current phase: Post-audit remediation complete (ready for rebuild of `dist/Ravo/Ravo.exe` and final desktop acceptance tests).
+- Next action: Optionally rebuild `dist/Ravo/Ravo.exe` (`scripts/build_windows.py`) so the packaged binary includes the latest `02_codebase_audit.md` fixes, then run interactive hardware checks (`ravo speak`, `ravo mic-check`, `ravo wake`, `ravo gui`).
 - Known blockers: None for Phase 03. Note: on Ollama `0.40.24`, `qwen3:1.7b` respects `think=false` cleanly (~1–3s), whereas `qwen3:4b` emits ~300 reasoning tokens before `</think>` (~21–24s); `qwen3:1.7b` is default primary with `qwen3:4b` as fallback.
 
 ```text

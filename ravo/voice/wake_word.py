@@ -70,10 +70,14 @@ class WakeWordDetector:
         try:
             from openwakeword.model import Model
 
-            models = [self.config.model_path] if self.config.model_path else []
+            models = [self.config.model_path] if self.config.model_path else ["hey_jarvis"]
             self._model = Model(wakeword_models=models, inference_framework="onnx")
         except Exception as exc:
-            raise WakeWordError(f"Failed to load openWakeWord ONNX model: {exc}") from exc
+            raise WakeWordError(
+                f"Failed to load openWakeWord ONNX model: {exc}. "
+                "Download models with: python -c \"import openwakeword.utils; "
+                "openwakeword.utils.download_models(['hey_jarvis'])\""
+            ) from exc
         return self._model
 
     def process_frame(self, frame_f32: np.ndarray) -> bool:

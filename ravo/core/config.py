@@ -15,7 +15,7 @@ class AssistantConfig(BaseModel):
     name: str = "Ravo"
     language: str = "en"
     response_style: str = "concise"
-    timezone: str = "Asia/Dhaka"
+    timezone: str = "local"
     address_user_as: str | None = None
     personality_traits: str = "calm, composed, precise, subtly witty"
 
@@ -105,7 +105,7 @@ class WakeConfig(BaseModel):
     """Opt-in wake word and Silero VAD settings."""
 
     enabled: bool = False
-    phrase: str = "Hey Ravo"
+    phrase: str = "Hey Jarvis"
     model_path: str | None = None
     threshold: float = Field(default=0.5, ge=0.05, le=1.0)
     vad_threshold: float = Field(default=0.5, ge=0.05, le=1.0)
@@ -165,9 +165,20 @@ def load_config(path: Path | None = None) -> RavoConfig:
     """Load configuration from YAML, falling back to defaults if no file is given."""
     target = path
     if target is None:
-        for candidate in (Path("config.yaml"), Path("config.local.yaml")):
-            if candidate.exists():
-                target = candidate
+        search_dirs: list[Path] = [Path.cwd()]
+        from ravo.core.paths import get_app_home, is_frozen
+
+        if is_frozen():
+            home = get_app_home()
+            if home != Path.cwd():
+                search_dirs.insert(0, home)
+        for base in search_dirs:
+            for name in ("config.yaml", "config.local.yaml"):
+                candidate = base / name
+                if candidate.exists():
+                    target = candidate
+                    break
+            if target is not None:
                 break
 
     if target is None:

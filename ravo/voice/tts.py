@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import queue
 import re
 from pathlib import Path
@@ -13,6 +14,8 @@ import sounddevice as sd
 
 from ravo.core.config import TTSConfig
 from ravo.core.interfaces import TTSProvider
+
+_log = logging.getLogger(__name__)
 
 _CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
@@ -165,21 +168,31 @@ class SapiTTSProvider:
     def __init__(self, config: TTSConfig) -> None:
         self.config = config
         self._lock = Lock()
+        self._engine_lock = Lock()
         self._engine: Any | None = None
 
     def speak(self, text: str, *, cancel_event: Event | None = None) -> None:
-        """Speak `text` synchronously using Windows SAPI."""
+        """Speak `text` synchronously using Windows SAPI with per-thread COM init."""
         if not text.strip():
             return
         if cancel_event is not None and cancel_event.is_set():
             return
 
         with self._lock:
+            com_initialized = False
             try:
+                try:
+                    import comtypes
+
+                    comtypes.CoInitialize()
+                    com_initialized = True
+                except ImportError:
+                    pass
                 import pyttsx3
 
                 engine = pyttsx3.init()
-                self._engine = engine
+                with self._engine_lock:
+                    self._engine = engine
                 engine.setProperty("rate", int(175 * self.config.speed))
                 engine.setProperty("volume", max(0.0, min(1.0, self.config.volume)))
                 engine.say(text)
@@ -187,16 +200,25 @@ class SapiTTSProvider:
             except Exception as exc:
                 raise TTSError(f"Windows SAPI TTS failed: {exc}") from exc
             finally:
-                self._engine = None
+                with self._engine_lock:
+                    self._engine = None
+                if com_initialized:
+                    try:
+                        import comtypes
+
+                        comtypes.CoUninitialize()
+                    except Exception:
+                        pass
 
     def stop(self) -> None:
         """Stop active SAPI playback if running."""
-        engine = self._engine
+        with self._engine_lock:
+            engine = self._engine
         if engine is not None:
             try:
                 engine.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                _log.debug("Ignoring error stopping SAPI TTS: %s", exc)
 
 
 class SpeechSynthesizer:
@@ -240,13 +262,16 @@ class SpeechSynthesizer:
         try:
             self._primary.speak(sentence, cancel_event=self._cancel_event)
             return
-        except Exception:
+        except Exception as exc:
             if self._cancel_event.is_set() or self._fallback is None:
+                _log.warning("Primary TTS failed (no fallback available): %s", exc)
                 return
+            _log.warning("Primary TTS failed, falling back to secondary provider: %s", exc)
         try:
             self._fallback.speak(sentence, cancel_event=self._cancel_event)
-        except Exception:
+        except Exception as exc:
             # Final fallback is silent text-only mode (never crash the assistant).
+            _log.warning("Fallback TTS failed; continuing in text-only mode: %s", exc)
             return
 
     def speak(self, text: str, *, wait: bool = True) -> list[str]:

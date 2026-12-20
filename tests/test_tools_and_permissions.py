@@ -216,3 +216,58 @@ def test_assistant_orchestrator_tool_loop_bounds_and_dedup() -> None:
     assert "Duplicate tool call blocked" in (resp.tool_results[1].error or "")
     assert "Invalid arguments" in (resp.tool_results[2].error or "")
     assert "CPU is" in resp.text
+
+
+def test_router_does_not_trigger_on_conversational_questions() -> None:
+    reg = ToolRegistry()
+    register_system_tools(reg)
+    executor = ToolExecutor(reg)
+    try:
+        router = IntentRouter(executor)
+        assert router.match("how do I mute a tab in Chrome?") is None
+        assert router.match("why is volume important in audio?") is None
+        assert router.match("explain what time it is in Tokyo") is None
+        assert router.match("mute audio") == ("mute_audio", {"muted": True})
+        assert router.match("set volume to 50") == ("set_volume", {"level": 50})
+        assert router.match("what time is it") == ("get_current_time", {})
+    finally:
+        executor.close()
+
+
+def test_orchestrator_emits_executing_state_callback() -> None:
+    from ravo.core.assistant import AssistantOrchestrator
+    from ravo.core.config import RavoConfig
+    from ravo.core.interfaces import AssistantState, GenerationMetrics
+
+    seen_states: list[AssistantState] = []
+
+    class ToolOnceProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat_with_tools(self, messages, *, tools, model=None, cancel_event=None):
+            self.calls += 1
+            if self.calls == 1:
+                return (
+                    "",
+                    [{"function": {"name": "get_current_time", "arguments": {}}}],
+                    GenerationMetrics(model="dummy"),
+                )
+            return "Done.", [], GenerationMetrics(model="dummy")
+
+    reg = ToolRegistry()
+    register_system_tools(reg)
+    executor = ToolExecutor(reg)
+    try:
+        orch = AssistantOrchestrator(
+            RavoConfig(),
+            ToolOnceProvider(),
+            executor,
+            on_state=seen_states.append,
+        )
+        resp = orch.handle_turn("Check clock via tool please")
+        assert resp.text == "Done."
+        assert AssistantState.EXECUTING in seen_states
+        assert AssistantState.THINKING in seen_states
+    finally:
+        executor.close()
